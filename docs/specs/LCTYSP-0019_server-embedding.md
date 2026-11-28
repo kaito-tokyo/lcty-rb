@@ -13,7 +13,7 @@ SPDX-License-Identifier: Apache-2.0
   `/v1/rpc` ([LCTYSP-1011](LCTYSP-1011_vector-store.feature)), and the search panel maps a message to its round with
   `message_rounds` of `GET /v1/conversations` ([LCTYSP-1019](LCTYSP-1019_search-panel.feature)). The registration of
   [LCTYSP-0008](LCTYSP-0008_vector-binary.md), its SQLite DB, `embed.js` and the setting `embedding_model` are gone. The
-  query's vector comes back as bytes in base64 ([Open questions](#open-questions), 3). The search panel receives
+  query's vector comes back as bytes in base64 ([Query embedding](#query-embedding)). The search panel receives
   `vectors.eg2_264.changed` over the tab's connection and brings the worker's copy up to date from it; a search fetches
   the JSON only when the copy is not followed so (no copy yet, another connection, or a failed load,
   [LCTYSP-1011](LCTYSP-1011_vector-store.feature)). Not done: only `lcty-msg` files are embedded (a file of LCTYSP-0003
@@ -273,8 +273,11 @@ begins a new generation:
 - **The method `vectors.eg2_264.embed` of `/v1/rpc` embeds a query,** named after the pair whose vectors it matches,
   as `c.create` is named after what it acts on: the page sends the text; the server embeds it with the prefix
   `task: search result | query: ` and returns its first 256 dimensions, L2-normalized, the query the worker takes
-  ([LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser)). Whether the vector comes back as JSON numbers or
-  as bytes is open.
+  ([LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser)).
+- **The vector comes back as bytes in base64:** `{"vector": "<base64>"}`, the 1,024 bytes of 256 Float32 LE, which
+  the page turns into a `Float32Array` as they are ([LCTYSP-0012](LCTYSP-0012_rpc-protocol.openrpc.yml)). They are the
+  floats the kernel takes, with nothing lost to printing and parsing decimals, and about 1.4 KB, against several KB of
+  JSON numbers.
 - **Budget:** measured over the socket from `/usr/bin/ruby`, one embedding takes 12 ms once warm (24.6 ms for the
   first), so a search stays within 50 ms ([LCTYSP-0001](LCTYSP-0001_architecture.md)).
 
@@ -340,6 +343,8 @@ Options of lcty.rb, in `server_settings.txt` or on the command line ([LCTYSP-001
   only add state to keep in step.
 - **Deleting a row by moving the rows after it while the server runs,** or keeping deletions only in the JSON: either changes the record
   numbers or makes the JSON necessary. A NaN row keeps every number, and the pair alone says what is valid.
+- **The query's vector as JSON numbers:** readable, but several times the size of the bytes, and each float goes
+  through a decimal and back before the page makes the `Float32Array` the kernel takes anyway.
 - **Zero rows for deleted ones:** a zero row scores 0, above every negative score, so it would need its id cleared and
   a check in the worker.
 - **Dropping invalid rows at a start by moving the rows after them down in place:** it needs no rename, but a stop in
@@ -375,4 +380,5 @@ Checked on 2026-11-13 with llama.cpp build 12110 (Homebrew) and embeddinggemma-2
    questions) embedded rounds. It is to be measured again before this is implemented, with messages, and with 256
    dimensions against 768, which [LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser) has not compared
    yet.
-3. **The form of the query's vector** in the answer of `vectors.eg2_264.embed`: JSON numbers or bytes.
+3. **The form of the query's vector** in the answer of `vectors.eg2_264.embed`: decided. Bytes in base64
+   ([Query embedding](#query-embedding)).
