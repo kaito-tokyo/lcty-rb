@@ -36,7 +36,7 @@ the message goes away.
 
 The vectors are kept in two files, the **rows** (`.dat`) and the **ids** (`.idx`), which are the source of truth. While
 the server runs, the rows are only appended to, except that a row may be filled with NaN, and the ids are only ever
-appended to; every start begins a new generation by writing their headers again. The browser keeps a copy of both and
+appended to; every start begins a new generation by writing their headers again, and drops the invalid rows. The browser keeps a copy of both and
 fetches only what it does not have yet, with `Range`. A small JSON document, made by the server from the two files,
 saves the browser from finding the invalid rows itself.
 
@@ -196,22 +196,32 @@ little-endian.
 
 ### Starting
 
-At every start, before the server listens, lcty.rb does only two things to the pair, cutting back and making good what
-is missing, and then begins a new generation:
+At every start, before the server listens, lcty.rb cuts back the pair, drops the rows that are no longer valid, and
+begins a new generation:
 
-1. **Cut back** `.idx` to whole records and `.dat` to the rows of `.idx` (a write that did not finish).
-2. **Fill with NaN** every row whose id is not a current `user` or `model` message and that is not NaN yet.
-3. **Write a new header** to both files in place, with a new `rev`: `.dat` first, then `.idx`. A pair that does not
-   exist yet is made with a header and no rows.
-4. **Queue** every message without a valid row for embedding.
+1. **Finish or undo a replacement** that the start before left (step 4): with `.dat.new` there, `.dat` was not
+   replaced yet, so `.idx.new` and then `.dat.new` are deleted (in this order, so `.idx.new` is never left alone beside
+   the old `.dat`); with `.idx.new` alone, `.dat` was, so `.idx.new` is renamed over `.idx`.
+2. **Cut back** `.idx` to whole records and `.dat` to the rows of `.idx` (a write that did not finish).
+3. **Find the rows to keep:** those that are not NaN and whose id is a current `user` or `model` message.
+4. **Write a new generation** with a new `rev`:
+   - **When every row is kept,** write the new header to both files in place: `.dat` first, then `.idx`. A pair that
+     does not exist yet is made with a header and no rows.
+   - **Otherwise,** write the new header and the kept records, in their order, to `.dat.new` and then `.idx.new`, flush
+     both to the disk, and rename `.dat.new` over `.dat`, then `.idx.new` over `.idx`.
+5. **Queue** every message without a valid row for embedding.
 
 - **Starting is the one exception to "`.idx` is only appended to".** The rules of [Writing](#writing) are kept by the
   running server, the only writer; a start is the change from one run to the next, so it is where an exception
-  belongs, and one that writes a header changes no row.
-- **Nothing is dropped or moved.** No row changes its number, so no file is written anew or renamed. NaN rows stay
-  until the pair is made again.
-- **Headers that disagree** mean a start that stopped between the two writes. The next start writes both again, so
-  nothing else is done about it.
+  belongs.
+- **Rows that go are dropped only here.** Within a generation a row never changes its number; across generations it
+  may, which costs nothing, since a browser's copy of another generation is fetched whole anyway. So NaN rows last only
+  until the next start.
+- **The two renames are not one,** so step 1 tells from the files left where a start stopped: `.dat.new` is renamed
+  only once `.idx.new` is whole, so `.dat.new` there means the old pair is still whole, and `.idx.new` alone means the
+  new `.dat` is in place and `.idx.new` is whole.
+- **Headers that disagree** mean a start that stopped between the two writes in place. The next start writes both
+  again, so nothing else is done about it.
 - **Every start is a new generation,** so a browser's copy is fetched again after a restart. Since the copy is kept in
   memory only ([Distribution](#distribution)), a page loaded again fetches it whole anyway.
 - **The check against the messages is by id alone.** It finds messages that went away while the server was down or
@@ -229,8 +239,8 @@ is missing, and then begins a new generation:
   of record numbers (`[[first, last], …]`, ascending). A message's parts are adjacent rows, so the ranges stay short.
 - **The browser fetches it whole every time,** revalidated by `ETag` (a digest of its content), so an unchanged one
   costs a 304.
-- The server keeps the invalid ranges in memory, made at startup by scanning `.dat` and updated as rows are
-  invalidated.
+- The server keeps the invalid ranges in memory, empty at startup, since a start drops the invalid rows, and updated
+  as rows are invalidated.
 
 ## Distribution
 
@@ -328,12 +338,16 @@ Options of lcty.rb, in `server_settings.txt` or on the command line ([LCTYSP-001
 - **Rounds as the unit:** see [What is embedded](#what-is-embedded).
 - **A `rev` for every row:** it is needed only for rounds, whose content changes under one id. With messages it would
   only add state to keep in step.
-- **Deleting a row by moving the rows after it,** or keeping deletions only in the JSON: either changes the record
+- **Deleting a row by moving the rows after it while the server runs,** or keeping deletions only in the JSON: either changes the record
   numbers or makes the JSON necessary. A NaN row keeps every number, and the pair alone says what is valid.
 - **Zero rows for deleted ones:** a zero row scores 0, above every negative score, so it would need its id cleared and
   a check in the worker.
-- **Dropping invalid rows at a start** into a new pair, renamed into place: a start does only cutting back and making
-  good. Writing a pair anew also needs two renames, which are not one, and a way to finish a pair left between them.
+- **Dropping invalid rows at a start by moving the rows after them down in place:** it needs no rename, but a stop in
+  the middle leaves copies of rows, and a record can hold the id of one message and the row of another unless every
+  move writes NaN first. A new pair renamed into place leaves only the two cases of [Starting](#starting), step 1.
+- **Keeping NaN rows until the pair is made again** (deleting it, which embeds every message again), or a command that
+  writes the pair anew: NaN rows only grow while they are kept, and a start is already where the pair changes from one
+  run to the next.
 - **A generation number that counts up, or a random UUID:** a count starts again at 0 when the pair is made again, so
   an old copy could look current; a random part says nothing about order. A time in milliseconds does both, as long
   as it is kept growing.
@@ -355,8 +369,8 @@ Checked on 2026-11-13 with llama.cpp build 12110 (Homebrew) and embeddinggemma-2
 
 ## Open questions
 
-1. **When NaN rows go:** a start keeps them, so they only grow. Deleting the pair, which makes it again and embeds
-   every message, is the only way here. Whether a command that writes the pair anew is wanted.
+1. **When NaN rows go:** decided. A start drops them, writing a new pair and renaming it into place
+   ([Starting](#starting)).
 2. **Accuracy per message:** the check of [LCTYSP-0002](LCTYSP-0002_llm-backend.md#verified-assumptions) (5–6 of 6
    questions) embedded rounds. It is to be measured again before this is implemented, with messages, and with 256
    dimensions against 768, which [LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser) has not compared

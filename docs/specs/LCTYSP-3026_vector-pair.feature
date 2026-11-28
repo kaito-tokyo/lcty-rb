@@ -10,8 +10,10 @@ Feature: LCTYSP-3026 Vector pair
   Chatty::Embedding::VectorPair keeps the vectors of semantic search in two files of fixed-size records: .dat, rows of
   1,056 bytes (256 Float32 LE and 32 zero bytes), and .idx, the 16 bytes of the UUIDv7 of each row's message. Record 0
   is the header of both and holds the generation's rev. Opening the pair is a start: it cuts back a write that did not
-  finish, fills with NaN the rows of messages that are not current, and writes a new header with a rev that always
-  grows. While it is open, rows are appended, or filled with NaN when their message goes away.
+  finish and writes a new header with a rev that always grows. When there are NaN rows or rows of messages that are not
+  current, it writes the rest under the new header to .dat.new and .idx.new and renames them over .dat, then .idx; a
+  start finishes or undoes such a replacement left by the one before. While it is open, rows are appended, or filled
+  with NaN when their message goes away.
 
   Scenario: A new pair has a header and no rows
     Given a data directory without a pair
@@ -51,11 +53,38 @@ Feature: LCTYSP-3026 Vector pair
     Then .idx and .dat are cut back to two records
     And the count is 2
 
-  Scenario: A start fills with NaN the rows of messages that are not current
+  Scenario: A start drops the rows of messages that are not current
     Given a pair with one row for the message a and one for b
     When it is opened again with a the only current message
-    Then the row of b is NaN and listed as invalid
+    Then both files are two records long, and record 1 is the row and the id of a
+    And nothing is listed as invalid
     And a still has its valid row and b has none
+
+  Scenario: A start drops the NaN rows and moves the rows after them down
+    Given a pair with one row each for the messages a, b and c, and two for d, whose rows of b and d are invalidated
+    When it is opened again
+    Then both files are three records long, and records 1 and 2 are the rows and the ids of a and c
+    And nothing is listed as invalid, and the count is 3
+
+  Scenario: A start that has nothing to drop writes no new files
+    Given a pair with one row for the message a
+    When it is opened again
+    Then there is no .dat.new nor .idx.new, and both headers hold the new rev
+
+  Scenario: A start undoes a replacement that stopped before .dat was renamed
+    Given a pair with one row for the message a, and a .dat.new and an .idx.new beside it
+    When it is opened again
+    Then the new files are gone, and record 1 is the row and the id of a
+
+  Scenario: A start undoes a replacement whose undoing stopped after .idx.new was deleted
+    Given a pair with one row for the message a, and a .dat.new alone beside it
+    When it is opened again
+    Then .dat.new is gone, and record 1 is the row and the id of a
+
+  Scenario: A start finishes a replacement that stopped between the two renames
+    Given a pair whose .dat holds the row of a under a header, and whose .idx.new holds the id of a under the same header
+    When it is opened again
+    Then .idx.new is gone, and record 1 is the row and the id of a
 
   Scenario: A read is clamped to the records
     Given a new pair with one row
