@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
   `vectors.eg2_264.changed` over the tab's connection and brings the worker's copy up to date from it; a search fetches
   the JSON only when the copy is not followed so (no copy yet, another connection, or a failed load,
   [LCTYSP-1011](LCTYSP-1011_vector-store.feature)). Not done: only `lcty-msg` files are embedded (a file of LCTYSP-0003
-  has no semantic search until `tools/convert.rb` converts it), and open question 2 is not measured.
+  has no semantic search until `tools/convert.rb` converts it).
 - Related: [LCTYSP-0001](LCTYSP-0001_architecture.md), [LCTYSP-0002](LCTYSP-0002_llm-backend.md),
   [LCTYSP-0007](LCTYSP-0007_search.md), [LCTYSP-0008](LCTYSP-0008_vector-binary.md),
   [LCTYSP-0010](LCTYSP-0010_data-and-settings.md), [LCTYSP-0012](LCTYSP-0012_rpc-protocol.md),
@@ -372,13 +372,44 @@ Checked on 2026-11-13 with llama.cpp build 12110 (Homebrew) and embeddinggemma-2
 - `Dir.mktmpdir` under macOS's default `TMPDIR` makes a `0700` directory, and the socket's path in it is 85 bytes.
 - `public/fuzzy_search.worker.js` never takes a row or an id whose score is NaN (by reading the code; not run).
 
+### Accuracy
+
+Measured on 2026-11-28 with llama.cpp build 12359 (Homebrew) and embeddinggemma-2 Q8_0, through llama-server's
+`/v1/embeddings` with the prefixes of [What is embedded](#what-is-embedded) and [Query embedding](#query-embedding).
+The check of [LCTYSP-0002](LCTYSP-0002_llm-backend.md#verified-assumptions) (5–6 of 6 questions) embedded rounds, and
+[LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser) had not compared 256 dimensions against 768.
+
+- **The data:** 20 conversations in Japanese written for the check, each two rounds (80 messages, 40 rounds) on
+  everyday topics, with pairs of near topics (two of cooking, of pets, of travel, of plants, of programming) so that a
+  wrong conversation is close at hand. 30 questions, each written for one message, as a person recalls it, mostly in
+  other words than the message's (「玉ねぎをはやく炒める裏技を聞いたのはどこだっけ」 for a reply about microwaving
+  onions).
+- **Scored** by cosine over the first 256 dimensions, normalized again, and over all 768, the rank of the first hit of
+  each question among all messages, or among all rounds embedded as the user message and the reply joined:
+
+  | Unit, what is a hit                               | 256: top 1 | top 3 | MRR   | 768: top 1 | top 3 | MRR   |
+  | ------------------------------------------------- | ---------- | ----- | ----- | ---------- | ----- | ----- |
+  | Message, the message the question was written for | 9/30       | 27/30 | 0.618 | 6/30       | 29/30 | 0.575 |
+  | Message, a message of its round                   | 28/30      | 30/30 | 0.961 | 28/30      | 30/30 | 0.961 |
+  | Message, a message of its conversation            | 30/30      | 30/30 | 1.000 | 30/30      | 30/30 | 1.000 |
+  | Round, its round                                  | 28/30      | 30/30 | 0.967 | 28/30      | 30/30 | 0.967 |
+
+- **Messages find what search looks for as well as rounds:** every question's conversation is the first hit, and its
+  round is the first hit for 28 of 30, as with rounds. The two others are the other round of the same conversation
+  (a question about what to add to a curry found the question that began it).
+- **The exact message is often not the first:** the other message of its round is, for 19 of the 21 misses at 256
+  dimensions and 22 of 24 at 768, mostly the user's question above the reply that answers it. It does not matter here,
+  since search keeps the best hit of each conversation ([What is embedded](#what-is-embedded)).
+- **256 dimensions lose nothing against 768:** the same for rounds and conversations, and slightly better for the exact
+  message. So the pair keeps 256 ([LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser)).
+- **Limits:** one small set, written by the same hand as its questions, with topics further apart than in a real
+  history; the result says that messages are not worse than rounds, not how search does on a large history.
+
 ## Open questions
 
 1. **When NaN rows go:** decided. A start drops them, writing a new pair and renaming it into place
    ([Starting](#starting)).
-2. **Accuracy per message:** the check of [LCTYSP-0002](LCTYSP-0002_llm-backend.md#verified-assumptions) (5–6 of 6
-   questions) embedded rounds. It is to be measured again before this is implemented, with messages, and with 256
-   dimensions against 768, which [LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser) has not compared
-   yet.
+2. **Accuracy per message:** decided. Messages find their conversation as well as rounds did, and 256 dimensions as
+   well as 768 ([Accuracy](#accuracy)).
 3. **The form of the query's vector** in the answer of `vectors.eg2_264.embed`: decided. Bytes in base64
    ([Query embedding](#query-embedding)).
