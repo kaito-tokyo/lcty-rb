@@ -6,8 +6,8 @@
 # The vector DB of semantic search (LCTYSP-0019): two files of fixed-size records, the rows (.dat) and the ids (.idx),
 # record i of one belonging with record i of the other. Record 0 is the header of both and names the generation by its
 # rev. While the server runs, .idx is only appended to, and .dat is appended to or has a row filled with NaN; opening the
-# pair (a start) cuts back a write that did not finish, fills with NaN the rows of messages that went away, and writes a
-# new header.
+# pair (a start) cuts back a write that did not finish and writes a new header; when there are NaN rows or rows of
+# messages that went away, it writes the rest to a new pair (.new) and renames that over the old one instead.
 #
 # A row is that of the kernel bdot264: 256 Float32 LE, then 32 zero bytes. An id is the 16 bytes of a message's UUIDv7.
 # Every method is safe to call from any thread.
@@ -70,7 +70,7 @@ module Chatty
       end
 
       # Open the pair at dat_path and idx_path (made when it does not exist) and begin a new generation. current says
-      # whether a 16-byte id is that of a current user or model message; a row of any other id is filled with NaN.
+      # whether a 16-byte id is that of a current user or model message; a row of any other id is dropped.
       # now is the time in milliseconds, which the new rev is unless the rev before is not smaller.
       def initialize(dat_path, idx_path, current:, now: (Time.now.to_r * 1000).floor)
         @dat_path = dat_path
@@ -135,39 +135,67 @@ module Chatty
 
       private
 
-      # Cut back, fill with NaN the rows of ids not current, write a new header (.dat first, then .idx)
+      # Finish a replacement left, cut back, write a new header (.dat first, then .idx), in a new pair when rows go
       def start(current, now)
+        finish_replace
         [@dat_path, @idx_path].each { |p| File.open(p, File::RDWR | File::CREAT, 0o644, &:size) }
         n = [File.size(@idx_path) / IDX_RECORD, File.size(@dat_path) / DAT_RECORD].min
         File.truncate(@idx_path, n * IDX_RECORD)
         File.truncate(@dat_path, n * DAT_RECORD)
         before = n.positive? ? VectorPair.rev_of_idx(File.open(@idx_path, 'rb') { |f| f.read(IDX_RECORD) }) : nil
         @rev = before && before >= now ? before + 1 : now
-        scan(n, current)
-        write_at(@dat_path, 0, VectorPair.dat_header(@rev))
-        write_at(@idx_path, 0, VectorPair.idx_header(@rev))
-        @count = [n, 1].max
+        ids, recs = kept(n, current)
+        if recs.size == [n - 1, 0].max
+          write_at(@dat_path, 0, VectorPair.dat_header(@rev))
+          write_at(@idx_path, 0, VectorPair.idx_header(@rev))
+        else
+          replace(ids, recs)
+        end
+        recs.each_with_index { |r, i| (@rows_of[ids.byteslice((r - 1) * IDX_RECORD, IDX_RECORD)] ||= []) << i + 1 }
+        @count = recs.size + 1
       end
 
-      def scan(n, current)
-        return if n < 2
-        File.open(@dat_path, 'r+b') do |dat|
-          ids = File.binread(@idx_path, (n - 1) * IDX_RECORD, IDX_RECORD)
+      # Finish or undo a replacement a start left: with .dat.new, .dat was not replaced (both new files go, .idx.new
+      # first, so .idx.new is never left alone beside the old .dat); with .idx.new alone, it was (.idx is replaced too)
+      def finish_replace
+        dat_new = "#{@dat_path}.new"
+        idx_new = "#{@idx_path}.new"
+        if File.exist?(dat_new)
+          [idx_new, dat_new].each { |p| File.delete(p) if File.exist?(p) }
+        elsif File.exist?(idx_new)
+          File.rename(idx_new, @idx_path)
+        end
+      end
+
+      # The ids of records 1...n, and the numbers of the records to keep: valid rows of current ids
+      def kept(n, current)
+        return ['', []] if n < 2
+        ids = File.binread(@idx_path, (n - 1) * IDX_RECORD, IDX_RECORD)
+        recs = File.open(@dat_path, 'rb') do |dat|
           dat.seek(DAT_RECORD)
-          (1...n).each do |r|
-            row = dat.read(DAT_RECORD)
-            id = ids.byteslice((r - 1) * IDX_RECORD, IDX_RECORD)
-            if row == NAN_ROW
-              @invalid << r
-            elsif current.call(id)
-              (@rows_of[id] ||= []) << r
-            else
-              dat.seek(r * DAT_RECORD)
-              dat.write(NAN_ROW)
-              @invalid << r
-            end
+          (1...n).select do |r|
+            dat.read(DAT_RECORD) != NAN_ROW && current.call(ids.byteslice((r - 1) * IDX_RECORD, IDX_RECORD))
           end
         end
+        [ids, recs]
+      end
+
+      # Write the header and the records recs to .dat.new and .idx.new, then rename them over .dat, then .idx
+      def replace(ids, recs)
+        dat_new = "#{@dat_path}.new"
+        idx_new = "#{@idx_path}.new"
+        File.open(dat_new, 'wb', 0o644) do |out|
+          out.write(VectorPair.dat_header(@rev))
+          File.open(@dat_path, 'rb') { |dat| recs.each { |r| dat.seek(r * DAT_RECORD); out.write(dat.read(DAT_RECORD)) } }
+          out.fsync
+        end
+        File.open(idx_new, 'wb', 0o644) do |out|
+          out.write(VectorPair.idx_header(@rev))
+          recs.each { |r| out.write(ids.byteslice((r - 1) * IDX_RECORD, IDX_RECORD)) }
+          out.fsync
+        end
+        File.rename(dat_new, @dat_path)
+        File.rename(idx_new, @idx_path)
       end
 
       def write_at(path, offset, bytes)

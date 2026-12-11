@@ -13,11 +13,11 @@ SPDX-License-Identifier: Apache-2.0
   `/v1/rpc` ([LCTYSP-1011](LCTYSP-1011_vector-store.feature)), and the search panel maps a message to its round with
   `message_rounds` of `GET /v1/conversations` ([LCTYSP-1019](LCTYSP-1019_search-panel.feature)). The registration of
   [LCTYSP-0008](LCTYSP-0008_vector-binary.md), its SQLite DB, `embed.js` and the setting `embedding_model` are gone. The
-  query's vector comes back as bytes in base64 ([Open questions](#open-questions), 3). The search panel receives
+  query's vector comes back as bytes in base64 ([Query embedding](#query-embedding)). The search panel receives
   `vectors.eg2_264.changed` over the tab's connection and brings the worker's copy up to date from it; a search fetches
   the JSON only when the copy is not followed so (no copy yet, another connection, or a failed load,
   [LCTYSP-1011](LCTYSP-1011_vector-store.feature)). Not done: only `lcty-msg` files are embedded (a file of LCTYSP-0003
-  has no semantic search until `tools/convert.rb` converts it), and open question 2 is not measured.
+  has no semantic search until `tools/convert.rb` converts it).
 - Related: [LCTYSP-0001](LCTYSP-0001_architecture.md), [LCTYSP-0002](LCTYSP-0002_llm-backend.md),
   [LCTYSP-0007](LCTYSP-0007_search.md), [LCTYSP-0008](LCTYSP-0008_vector-binary.md),
   [LCTYSP-0010](LCTYSP-0010_data-and-settings.md), [LCTYSP-0012](LCTYSP-0012_rpc-protocol.md),
@@ -36,7 +36,7 @@ the message goes away.
 
 The vectors are kept in two files, the **rows** (`.dat`) and the **ids** (`.idx`), which are the source of truth. While
 the server runs, the rows are only appended to, except that a row may be filled with NaN, and the ids are only ever
-appended to; every start begins a new generation by writing their headers again. The browser keeps a copy of both and
+appended to; every start begins a new generation by writing their headers again, and drops the invalid rows. The browser keeps a copy of both and
 fetches only what it does not have yet, with `Range`. A small JSON document, made by the server from the two files,
 saves the browser from finding the invalid rows itself.
 
@@ -196,22 +196,32 @@ little-endian.
 
 ### Starting
 
-At every start, before the server listens, lcty.rb does only two things to the pair, cutting back and making good what
-is missing, and then begins a new generation:
+At every start, before the server listens, lcty.rb cuts back the pair, drops the rows that are no longer valid, and
+begins a new generation:
 
-1. **Cut back** `.idx` to whole records and `.dat` to the rows of `.idx` (a write that did not finish).
-2. **Fill with NaN** every row whose id is not a current `user` or `model` message and that is not NaN yet.
-3. **Write a new header** to both files in place, with a new `rev`: `.dat` first, then `.idx`. A pair that does not
-   exist yet is made with a header and no rows.
-4. **Queue** every message without a valid row for embedding.
+1. **Finish or undo a replacement** that the start before left (step 4): with `.dat.new` there, `.dat` was not
+   replaced yet, so `.idx.new` and then `.dat.new` are deleted (in this order, so `.idx.new` is never left alone beside
+   the old `.dat`); with `.idx.new` alone, `.dat` was, so `.idx.new` is renamed over `.idx`.
+2. **Cut back** `.idx` to whole records and `.dat` to the rows of `.idx` (a write that did not finish).
+3. **Find the rows to keep:** those that are not NaN and whose id is a current `user` or `model` message.
+4. **Write a new generation** with a new `rev`:
+   - **When every row is kept,** write the new header to both files in place: `.dat` first, then `.idx`. A pair that
+     does not exist yet is made with a header and no rows.
+   - **Otherwise,** write the new header and the kept records, in their order, to `.dat.new` and then `.idx.new`, flush
+     both to the disk, and rename `.dat.new` over `.dat`, then `.idx.new` over `.idx`.
+5. **Queue** every message without a valid row for embedding.
 
 - **Starting is the one exception to "`.idx` is only appended to".** The rules of [Writing](#writing) are kept by the
   running server, the only writer; a start is the change from one run to the next, so it is where an exception
-  belongs, and one that writes a header changes no row.
-- **Nothing is dropped or moved.** No row changes its number, so no file is written anew or renamed. NaN rows stay
-  until the pair is made again.
-- **Headers that disagree** mean a start that stopped between the two writes. The next start writes both again, so
-  nothing else is done about it.
+  belongs.
+- **Rows that go are dropped only here.** Within a generation a row never changes its number; across generations it
+  may, which costs nothing, since a browser's copy of another generation is fetched whole anyway. So NaN rows last only
+  until the next start.
+- **The two renames are not one,** so step 1 tells from the files left where a start stopped: `.dat.new` is renamed
+  only once `.idx.new` is whole, so `.dat.new` there means the old pair is still whole, and `.idx.new` alone means the
+  new `.dat` is in place and `.idx.new` is whole.
+- **Headers that disagree** mean a start that stopped between the two writes in place. The next start writes both
+  again, so nothing else is done about it.
 - **Every start is a new generation,** so a browser's copy is fetched again after a restart. Since the copy is kept in
   memory only ([Distribution](#distribution)), a page loaded again fetches it whole anyway.
 - **The check against the messages is by id alone.** It finds messages that went away while the server was down or
@@ -229,8 +239,8 @@ is missing, and then begins a new generation:
   of record numbers (`[[first, last], …]`, ascending). A message's parts are adjacent rows, so the ranges stay short.
 - **The browser fetches it whole every time,** revalidated by `ETag` (a digest of its content), so an unchanged one
   costs a 304.
-- The server keeps the invalid ranges in memory, made at startup by scanning `.dat` and updated as rows are
-  invalidated.
+- The server keeps the invalid ranges in memory, empty at startup, since a start drops the invalid rows, and updated
+  as rows are invalidated.
 
 ## Distribution
 
@@ -263,8 +273,11 @@ is missing, and then begins a new generation:
 - **The method `vectors.eg2_264.embed` of `/v1/rpc` embeds a query,** named after the pair whose vectors it matches,
   as `c.create` is named after what it acts on: the page sends the text; the server embeds it with the prefix
   `task: search result | query: ` and returns its first 256 dimensions, L2-normalized, the query the worker takes
-  ([LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser)). Whether the vector comes back as JSON numbers or
-  as bytes is open.
+  ([LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser)).
+- **The vector comes back as bytes in base64:** `{"vector": "<base64>"}`, the 1,024 bytes of 256 Float32 LE, which
+  the page turns into a `Float32Array` as they are ([LCTYSP-0012](LCTYSP-0012_rpc-protocol.openrpc.yml)). They are the
+  floats the kernel takes, with nothing lost to printing and parsing decimals, and about 1.4 KB, against several KB of
+  JSON numbers.
 - **Budget:** measured over the socket from `/usr/bin/ruby`, one embedding takes 12 ms once warm (24.6 ms for the
   first), so a search stays within 50 ms ([LCTYSP-0001](LCTYSP-0001_architecture.md)).
 
@@ -328,12 +341,18 @@ Options of lcty.rb, in `server_settings.txt` or on the command line ([LCTYSP-001
 - **Rounds as the unit:** see [What is embedded](#what-is-embedded).
 - **A `rev` for every row:** it is needed only for rounds, whose content changes under one id. With messages it would
   only add state to keep in step.
-- **Deleting a row by moving the rows after it,** or keeping deletions only in the JSON: either changes the record
+- **Deleting a row by moving the rows after it while the server runs,** or keeping deletions only in the JSON: either changes the record
   numbers or makes the JSON necessary. A NaN row keeps every number, and the pair alone says what is valid.
+- **The query's vector as JSON numbers:** readable, but several times the size of the bytes, and each float goes
+  through a decimal and back before the page makes the `Float32Array` the kernel takes anyway.
 - **Zero rows for deleted ones:** a zero row scores 0, above every negative score, so it would need its id cleared and
   a check in the worker.
-- **Dropping invalid rows at a start** into a new pair, renamed into place: a start does only cutting back and making
-  good. Writing a pair anew also needs two renames, which are not one, and a way to finish a pair left between them.
+- **Dropping invalid rows at a start by moving the rows after them down in place:** it needs no rename, but a stop in
+  the middle leaves copies of rows, and a record can hold the id of one message and the row of another unless every
+  move writes NaN first. A new pair renamed into place leaves only the two cases of [Starting](#starting), step 1.
+- **Keeping NaN rows until the pair is made again** (deleting it, which embeds every message again), or a command that
+  writes the pair anew: NaN rows only grow while they are kept, and a start is already where the pair changes from one
+  run to the next.
 - **A generation number that counts up, or a random UUID:** a count starts again at 0 when the pair is made again, so
   an old copy could look current; a random part says nothing about order. A time in milliseconds does both, as long
   as it is kept growing.
@@ -353,12 +372,44 @@ Checked on 2026-11-13 with llama.cpp build 12110 (Homebrew) and embeddinggemma-2
 - `Dir.mktmpdir` under macOS's default `TMPDIR` makes a `0700` directory, and the socket's path in it is 85 bytes.
 - `public/fuzzy_search.worker.js` never takes a row or an id whose score is NaN (by reading the code; not run).
 
+### Accuracy
+
+Measured on 2026-11-28 with llama.cpp build 12359 (Homebrew) and embeddinggemma-2 Q8_0, through llama-server's
+`/v1/embeddings` with the prefixes of [What is embedded](#what-is-embedded) and [Query embedding](#query-embedding).
+The check of [LCTYSP-0002](LCTYSP-0002_llm-backend.md#verified-assumptions) (5–6 of 6 questions) embedded rounds, and
+[LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser) had not compared 256 dimensions against 768.
+
+- **The data:** 20 conversations in Japanese written for the check, each two rounds (80 messages, 40 rounds) on
+  everyday topics, with pairs of near topics (two of cooking, of pets, of travel, of plants, of programming) so that a
+  wrong conversation is close at hand. 30 questions, each written for one message, as a person recalls it, mostly in
+  other words than the message's (「玉ねぎをはやく炒める裏技を聞いたのはどこだっけ」 for a reply about microwaving
+  onions).
+- **Scored** by cosine over the first 256 dimensions, normalized again, and over all 768, the rank of the first hit of
+  each question among all messages, or among all rounds embedded as the user message and the reply joined:
+
+  | Unit, what is a hit                               | 256: top 1 | top 3 | MRR   | 768: top 1 | top 3 | MRR   |
+  | ------------------------------------------------- | ---------- | ----- | ----- | ---------- | ----- | ----- |
+  | Message, the message the question was written for | 9/30       | 27/30 | 0.618 | 6/30       | 29/30 | 0.575 |
+  | Message, a message of its round                   | 28/30      | 30/30 | 0.961 | 28/30      | 30/30 | 0.961 |
+  | Message, a message of its conversation            | 30/30      | 30/30 | 1.000 | 30/30      | 30/30 | 1.000 |
+  | Round, its round                                  | 28/30      | 30/30 | 0.967 | 28/30      | 30/30 | 0.967 |
+
+- **Messages find what search looks for as well as rounds:** every question's conversation is the first hit, and its
+  round is the first hit for 28 of 30, as with rounds. The two others are the other round of the same conversation
+  (a question about what to add to a curry found the question that began it).
+- **The exact message is often not the first:** the other message of its round is, for 19 of the 21 misses at 256
+  dimensions and 22 of 24 at 768, mostly the user's question above the reply that answers it. It does not matter here,
+  since search keeps the best hit of each conversation ([What is embedded](#what-is-embedded)).
+- **256 dimensions lose nothing against 768:** the same for rounds and conversations, and slightly better for the exact
+  message. So the pair keeps 256 ([LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser)).
+- **Limits:** one small set, written by the same hand as its questions, with topics further apart than in a real
+  history; the result says that messages are not worse than rounds, not how search does on a large history.
+
 ## Open questions
 
-1. **When NaN rows go:** a start keeps them, so they only grow. Deleting the pair, which makes it again and embeds
-   every message, is the only way here. Whether a command that writes the pair anew is wanted.
-2. **Accuracy per message:** the check of [LCTYSP-0002](LCTYSP-0002_llm-backend.md#verified-assumptions) (5–6 of 6
-   questions) embedded rounds. It is to be measured again before this is implemented, with messages, and with 256
-   dimensions against 768, which [LCTYSP-0008](LCTYSP-0008_vector-binary.md#search-in-the-browser) has not compared
-   yet.
-3. **The form of the query's vector** in the answer of `vectors.eg2_264.embed`: JSON numbers or bytes.
+1. **When NaN rows go:** decided. A start drops them, writing a new pair and renaming it into place
+   ([Starting](#starting)).
+2. **Accuracy per message:** decided. Messages find their conversation as well as rounds did, and 256 dimensions as
+   well as 768 ([Accuracy](#accuracy)).
+3. **The form of the query's vector** in the answer of `vectors.eg2_264.embed`: decided. Bytes in base64
+   ([Query embedding](#query-embedding)).

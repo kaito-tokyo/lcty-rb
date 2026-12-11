@@ -121,7 +121,8 @@ Everything is in the data directory, `~/Library/Application Support/tokyo.kaito.
   written by the server and by `tools/convert.rb` (below).
 - `c-former/`: every conversation file as it was before `tools/convert.rb` converted it.
 - `lcty_fuzzy_search.eg2_264.dat` and `.idx`: the vectors of semantic search, which the server makes of every message
-  (LCTYSP-0019). They are derived, but making them again embeds every message, so they are kept. The
+  (LCTYSP-0019). They are derived, but making them again embeds every message, so they are kept. A start drops the
+  rows of messages that went away by writing `.dat.new` and `.idx.new` and renaming them into place. The
   `lcty_fuzzy_search.sqlite` of an older version, whose vectors the browser made, is not read any more and can be
   deleted. `lcty_embedding.pid` names the server's `llama-server` while it runs.
 - Files starting with `_` are derived (the search index) and are made anew at every start.
