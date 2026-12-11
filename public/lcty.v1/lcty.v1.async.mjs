@@ -505,12 +505,14 @@ async function generate(cmd, controller) {
 		total_ms: Math.round(performance.now() - t0),
 	};
 	try {
+		// the draft stays until what replaces it is appended: removed before, the page would shrink by it and the
+		// browser would scroll it up to the composer while the writes are awaited
 		await serial(async () => {
-			draft.remove();
 			await unappend(); // the lcty-cmd
 			state.cmdId = null;
 			if (error != null) {
 				await append("c.append.cmd", "lcty-cmd", cmdAttrs("send", at, error));
+				draft.remove();
 				return;
 			}
 			if (msg.thinking)
@@ -526,6 +528,7 @@ async function generate(cmd, controller) {
 				msgAttrs("model", msg.content, { at }),
 				replyArticle(msg.content),
 			);
+			draft.remove();
 			await rpc.call("c.stats.put", {
 				cid,
 				id: reply.id,

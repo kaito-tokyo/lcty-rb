@@ -47,6 +47,16 @@ Feature: LCTYSP-2002 The conversation page
     And the server has saved six messages
     And after a reload the page shows six messages
 
+  Scenario: The end of a reply followed to its end stays in view when it is written
+    Given the page is answered c.append.msg by the server 300 ms late
+    And a conversation of two finished turns is open
+    And llama-server will reply 80 lines of text, ending its stream only when told
+    When "長い答えの質問" is sent
+    And the page is scrolled to its end once the draft reply shows its last line
+    And the stream ends, the end of the reply being looked for at every frame
+    Then the last reply is written, and neither the lock nor the draft is left
+    And in no frame until then nor in the next one was the end of the reply out of view above the composer
+
   Scenario: A reply starting with a level-1 heading becomes the title
     Given a conversation of two finished turns is open
     And llama-server will reply "# 見出しのタイトル\n\n本文です。"

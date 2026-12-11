@@ -200,6 +200,111 @@ test("A message sent on the conversation page gets a reply and both are saved", 
 	});
 });
 
+test("The end of a reply followed to its end stays in view when it is written", async ({
+	context,
+	page,
+	request,
+	llm,
+}) => {
+	await test.step("Given the page is answered c.append.msg by the server 300 ms late", () =>
+		context.routeWebSocket("**/v1/rpc", (ws) => {
+			const server = ws.connectToServer();
+			const slow = new Set();
+			ws.onMessage((text) => {
+				const m = JSON.parse(text);
+				if (m.method === "c.append.msg") slow.add(m.id);
+				server.send(text);
+			});
+			server.onMessage((text) => {
+				const { id } = JSON.parse(text);
+				if (!slow.delete(id)) return ws.send(text);
+				setTimeout(() => ws.send(text), 300);
+			});
+		}));
+	// The fake answers a stream at once: its end (response.completed) is held in the page until __lctyEnd() is called
+	await page.addInitScript(() => {
+		const fetch0 = fetch;
+		let end;
+		const ended = new Promise((resolve) => {
+			end = resolve;
+		});
+		window.__lctyEnd = end;
+		window.fetch = async (input, init) => {
+			const r = await fetch0(input, init);
+			if (!String(input?.url ?? input).endsWith("/v1/responses")) return r;
+			const text = await r.text();
+			const at = text.indexOf('data: {"type":"response.completed"');
+			const enc = new TextEncoder();
+			const body = new ReadableStream({
+				start(c) {
+					c.enqueue(enc.encode(text.slice(0, at)));
+					ended.then(() => {
+						c.enqueue(enc.encode(text.slice(at)));
+						c.close();
+					});
+				},
+			});
+			return new Response(body, { status: r.status, headers: r.headers });
+		};
+	});
+	await test.step("And a conversation of two finished turns is open", () =>
+		openTwoTurns(page, request));
+	await test.step("And llama-server will reply 80 lines of text, ending its stream only when told", () => {
+		llm.reply(Array.from({ length: 80 }, (_, i) => `行${i + 1}`).join("\n\n"));
+	});
+	await test.step('When "長い答えの質問" is sent', () =>
+		send(page, "長い答えの質問"));
+	await test.step("And the page is scrolled to its end once the draft reply shows its last line", async () => {
+		await expect(draft(page)).toContainText("行80");
+		await page.evaluate(() =>
+			scrollTo(0, document.scrollingElement.scrollHeight),
+		);
+	});
+	await test.step("And the stream ends, the end of the reply being looked for at every frame", () =>
+		page.evaluate(() => {
+			// The frames in which the end of the reply (the draft's, then the written one's) is not in view above the composer
+			window.__lctyAway = [];
+			window.__lctyWatch = true;
+			const c = document.querySelector("lcty-c");
+			const look = () => {
+				const end = (
+					c.querySelector(":scope > [data-draft] > article") ??
+					[
+						...c.querySelectorAll(
+							':scope > lcty-msg[data-role="model"] > article',
+						),
+					].find((a) => a.textContent.includes("行80"))
+				)?.getBoundingClientRect().bottom;
+				const dock = c.dock.getBoundingClientRect().top;
+				if (!(end > 0 && end <= dock))
+					window.__lctyAway.push({ end, dock, scrollY });
+				if (window.__lctyWatch) requestAnimationFrame(look);
+			};
+			requestAnimationFrame(look);
+			window.__lctyEnd();
+		}));
+	await test.step("Then the last reply is written, and neither the lock nor the draft is left", async () => {
+		await waitForReply(page);
+		await expect(
+			messages(page, "assistant").last().locator("article"),
+		).toContainText("行80");
+	});
+	await test.step("And in no frame until then nor in the next one was the end of the reply out of view above the composer", async () => {
+		const away = await page.evaluate(
+			() =>
+				new Promise((resolve) =>
+					requestAnimationFrame(() =>
+						requestAnimationFrame(() => {
+							window.__lctyWatch = false;
+							resolve(window.__lctyAway);
+						}),
+					),
+				),
+		);
+		expect(away).toEqual([]);
+	});
+});
+
 test("A reply starting with a level-1 heading becomes the title", async ({
 	page,
 	request,
