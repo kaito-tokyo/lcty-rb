@@ -5,7 +5,7 @@
 // fuzzy_search.worker.js: semantic search off the main thread (LCTYSP-0008, LCTYSP-0019). A classic worker with no
 // imports, started by js/search/vectors.js as new Worker(siteUrl("fuzzy_search.worker.js")), at the root of the site. It
 // is not a /c/ file: it works on the server's vector data, which a conversation file opened on its own does not need
-// (LCTYSP-0005). bdot264.wasm and the vector pair (v1/vectors.eg2_264.*) are found from this file's own URL
+// (LCTYSP-0005). bdot264.wasm and the vector pair are found from this file's own URL
 // (self.location, the root of the site): a message never names a URL to fetch.
 //
 // It keeps a copy of the server's vector pair in memory and brings it up to date from the pair's JSON (LCTYSP-0019):
@@ -39,16 +39,12 @@ const ROWS = 0x110000;
 const MAX_ROWS = 250000;
 const PAGES = 4096; // 256 MiB, as bdot264 imports it
 const QNAN = 0x7fc00000;
-// The files of the vector pair of the default embedding model, at the root of the site like this file (LCTYSP-0019)
-const PAIR = {
-	json: new URL("v1/vectors.eg2_264.json", self.location),
-	dat: new URL("v1/vectors.eg2_264.dat", self.location),
-	idx: new URL("v1/vectors.eg2_264.idx", self.location),
-};
+const SUMMARY = new URL("v1/vectors.active_264.json", self.location);
 
 const state = {
 	kernel: null,
 	buffer: null,
+	pair: null,
 	rev: null, // the generation of the copy
 	rows: 0,
 	rowId: new Int32Array(1024), // row → index of its id in ids
@@ -90,7 +86,7 @@ function uuid(b, off) {
 	return s;
 }
 
-/** The pair's JSON: { rev, count, invalid } */
+/** The active pair's JSON: { pair, rev, count, invalid } */
 async function summaryOf(url) {
 	const r = await fetch(url, { cache: "no-cache" }); // revalidated by its ETag
 	if (!r.ok) throw new Error(`failed to fetch the vectors (HTTP ${r.status})`);
@@ -102,6 +98,8 @@ function checked(s) {
 	const int = Number.isSafeInteger;
 	if (
 		!int(s?.rev) ||
+		typeof s.pair !== "string" ||
+		!/^(?:eg2|[a-f0-9]{8})_264$/.test(s.pair) ||
 		!int(s.count) ||
 		s.count < 1 ||
 		!Array.isArray(s.invalid) ||
@@ -144,19 +142,22 @@ function room(n, memory) {
 }
 
 /** Bring the copy up to the summary s; Stale when the generation changed meanwhile */
-async function sync({ rev, count, invalid }) {
+async function sync({ pair, rev, count, invalid }) {
 	const n = count - 1; // rows, the header left out
 	if (n > MAX_ROWS)
 		throw new Error(`too many vectors (${n}; the limit is ${MAX_ROWS})`);
 	// An older summary of this generation: the copy has all it says already
-	if (state.rev === rev && n < state.rows) return state.rows;
-	const from = state.rev === rev ? state.rows : 0;
+	const same = state.pair === pair && state.rev === rev;
+	if (same && n < state.rows) return state.rows;
+	const from = same ? state.rows : 0;
 	let rows = null;
 	let idBytes = null;
 	if (n > from) {
+		const dat = new URL(`v1/vectors.${pair}.dat`, self.location);
+		const idx = new URL(`v1/vectors.${pair}.idx`, self.location);
 		[rows, idBytes] = await Promise.all([
-			range(PAIR.dat, rev, (from + 1) * REC, count * REC - 1),
-			range(PAIR.idx, rev, (from + 1) * ID, count * ID - 1),
+			range(dat, rev, (from + 1) * REC, count * REC - 1),
+			range(idx, rev, (from + 1) * ID, count * ID - 1),
 		]);
 	}
 	const { memory } = await kernel();
@@ -194,7 +195,7 @@ async function sync({ rev, count, invalid }) {
 	}
 	if (!state.best || state.best.length < state.ids.length)
 		state.best = new Float32Array(Math.max(state.ids.length, 64));
-	Object.assign(state, { buffer, rev, rows: n });
+	Object.assign(state, { buffer, pair, rev, rows: n });
 	return n;
 }
 
@@ -202,7 +203,7 @@ async function sync({ rev, count, invalid }) {
 async function load({ summary }) {
 	for (let attempt = 0; attempt < 3; attempt++) {
 		const s =
-			attempt === 0 && summary ? checked(summary) : await summaryOf(PAIR.json);
+			attempt === 0 && summary ? checked(summary) : await summaryOf(SUMMARY);
 		try {
 			return await sync(s);
 		} catch (e) {

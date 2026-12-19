@@ -11,7 +11,7 @@
 // connection is a stand-in (window.rpc, answering window.lists: c.list, c.recordcount.list, t.list with the tag
 // definitions and t.c.list) handed to readMetaDbFrom and readTagsFrom, and the notifications are passed to
 // applyMetaBatch and applyTagBatch, so the workers store the copies as they do in a page; the same stand-in answers
-// vectors.eg2_264.embed with the query vector (window.embedded keeps the texts it was asked). Every request is answered
+// vectors.active_264.embed with the query vector (window.embedded keeps the texts it was asked). Every request is answered
 // by a route the test sets (server.*), which also records it: the keyword search, the snippets, the rounds of the
 // conversations and the vector pair (its JSON, and its rows and ids by Range; one-hot rows, so the query's scores are
 // known).
@@ -84,10 +84,14 @@ function pairOf(ids) {
 		dat.writeFloatLE(1, (i + 1) * 1056 + i * 4);
 		Buffer.from(id.replaceAll("-", ""), "hex").copy(idx, (i + 1) * 16);
 	});
-	return { json: { rev: REV, count: n, invalid: [] }, dat, idx };
+	return {
+		json: { pair: "0123abcd_264", rev: REV, count: n, invalid: [] },
+		dat,
+		idx,
+	};
 }
 
-/** The query vector, as vectors.eg2_264.embed answers it: (3, 2, 1, 0, …)/√14, scoring the rows 0.802, 0.535, 0.267. */
+/** The query vector, as vectors.active_264.embed answers it: (3, 2, 1, 0, …)/√14, scoring the rows 0.802, 0.535, 0.267. */
 const QUERY = Buffer.from(
 	Float32Array.from({ length: 256 }, (_, i) =>
 		i < 3 ? (3 - i) / Math.sqrt(14) : 0,
@@ -140,7 +144,7 @@ async function background(page, context) {
 			window.embedError = null;
 			window.rpc = {
 				call: async (method, params) => {
-					if (method !== "vectors.eg2_264.embed")
+					if (method !== "vectors.active_264.embed")
 						return structuredClone(window.lists[method]);
 					window.embedded.push(params.text);
 					if (window.embedError) throw window.embedError;
@@ -162,7 +166,7 @@ async function background(page, context) {
 		pair: pairOf([]),
 		pairJson: (route) => route.fulfill({ json: server.pair.json }),
 	};
-	await test.step("And POST /v1/search, POST /v1/snippets, GET /v1/conversations and the vector pair are answered by the test, and vectors.eg2_264.embed by the tab's connection", async () => {
+	await test.step("And POST /v1/search, POST /v1/snippets, GET /v1/conversations and the vector pair are answered by the test, and vectors.active_264.embed by the tab's connection", async () => {
 		await context.route("**/v1/search", (route) => {
 			server.searches.push(route.request().postDataJSON());
 			return server.search(route);
@@ -175,12 +179,13 @@ async function background(page, context) {
 			server.conversations++;
 			return server.list(route);
 		});
-		await context.route("**/v1/vectors.eg2_264.json", (route) =>
+		await context.route("**/v1/vectors.active_264.json", (route) =>
 			server.pairJson(route),
 		);
 		for (const ext of ["dat", "idx"])
-			await context.route(`**/v1/vectors.eg2_264.${ext}`, (route) =>
-				answerRange(route, server.pair[ext]),
+			await context.route(
+				`**/v1/vectors.${server.pair.json.pair}.${ext}`,
+				(route) => answerRange(route, server.pair[ext]),
 			);
 	});
 	await test.step('And t.list of the tab\'s connection defines at the version "b007.1" the tags "y" and then "x", with the ETag "t1"', () =>
@@ -795,7 +800,7 @@ test("A semantic search is merged with the keyword search by RRF", async ({
 			});
 	});
 	await whenSetQuerySearches(page, "hello");
-	await test.step('Then vectors.eg2_264.embed is asked for the text "hello"', async () => {
+	await test.step('Then vectors.active_264.embed is asked for the text "hello"', async () => {
 		expect(await embedded(page)).toEqual(["hello"]);
 	});
 	let items;
@@ -939,9 +944,9 @@ test("A notification of the vector pair brings the copy up to date without the J
 	await test.step('And the vector pair now holds "r-a", "r-b" and "r-c", which the query scores 0.802, 0.535 and 0.267', () => {
 		server.pair = pairOf([R["r-a"], R["r-b"], R["r-c"]]);
 	});
-	await test.step("When the tab's connection notifies vectors.eg2_264.changed with the summary of the pair", () =>
+	await test.step("When the tab's connection notifies vectors.active_264.changed with the summary of the pair", () =>
 		page.evaluate(
-			(summary) => window.notify("vectors.eg2_264.changed", summary),
+			(summary) => window.notify("vectors.active_264.changed", summary),
 			server.pair.json,
 		));
 	await test.step('And setQuery searches "world"', () =>
@@ -951,14 +956,15 @@ test("A notification of the vector pair brings the copy up to date without the J
 		["a", "b", "c"],
 		'Then the list shows "a", "b" and "c"',
 	);
-	await test.step("And GET /v1/vectors.eg2_264.json was fetched once", () => {
+	await test.step("And GET /v1/vectors.active_264.json was fetched once", () => {
 		expect(json).toBe(1);
 	});
 });
 
 for (const { failure, error, fail } of [
 	{
-		failure: 'vectors.eg2_264.embed answers the error 7 "no embedding server"',
+		failure:
+			'vectors.active_264.embed answers the error 7 "no embedding server"',
 		error: "no embedding server",
 		fail: (_server, page) =>
 			page.evaluate(async () => {
@@ -970,7 +976,7 @@ for (const { failure, error, fail } of [
 			}),
 	},
 	{
-		failure: "GET /v1/vectors.eg2_264.json answers with the status 503",
+		failure: "GET /v1/vectors.active_264.json answers with the status 503",
 		error: "failed to fetch the vectors (HTTP 503)",
 		fail: (server) => {
 			server.pairJson = (route) => route.fulfill({ status: 503, body: "off" });

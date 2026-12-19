@@ -46,7 +46,7 @@ function embed(rpc, text) {
 scenario("A query is embedded by the server", async ({ step }) => {
 	let rpc;
 	await step(
-		"Given a connection whose vectors.eg2_264.embed answers the base64 of 256 Float32 LE, 0.5 in the first and -0.25 in the last",
+		"Given a connection whose vectors.active_264.embed answers the base64 of 256 Float32 LE, 0.5 in the first and -0.25 in the last",
 		() => {
 			const v = new Float32Array(256);
 			v[0] = 0.5;
@@ -61,10 +61,10 @@ scenario("A query is embedded by the server", async ({ step }) => {
 		result = await embed(rpc, "closures");
 	});
 	await step(
-		'Then vectors.eg2_264.embed was called once with { text: "closures" }',
+		'Then vectors.active_264.embed was called once with { text: "closures" }',
 		() => {
 			expect(rpc.calls).toEqual([
-				["vectors.eg2_264.embed", { text: "closures" }],
+				["vectors.active_264.embed", { text: "closures" }],
 			]);
 		},
 	);
@@ -91,7 +91,7 @@ for (const [bytes, floats] of [
 		async ({ step }) => {
 			let rpc;
 			await step(
-				`Given a connection whose vectors.eg2_264.embed answers the base64 of ${bytes} bytes`,
+				`Given a connection whose vectors.active_264.embed answers the base64 of ${bytes} bytes`,
 				() => {
 					rpc = connection(() => ({ vector: base64(new Uint8Array(bytes)) }));
 				},
@@ -115,7 +115,7 @@ for (const [bytes, floats] of [
 scenario("A failed call of the connection passes through", async ({ step }) => {
 	let rpc;
 	await step(
-		'Given a connection whose vectors.eg2_264.embed rejects with "semantic search is unavailable"',
+		'Given a connection whose vectors.active_264.embed rejects with "semantic search is unavailable"',
 		() => {
 			rpc = connection(() => {
 				throw new Error("semantic search is unavailable");
@@ -133,7 +133,7 @@ scenario("A failed call of the connection passes through", async ({ step }) => {
 
 // ---- The store ----
 
-const JSON_PATH = "/v1/vectors.eg2_264.json";
+const JSON_PATH = "/v1/vectors.active_264.json";
 const DAT = "/v1/vectors.eg2_264.dat";
 const IDX = "/v1/vectors.eg2_264.idx";
 const WORKER = "/fuzzy_search.worker.js";
@@ -226,6 +226,7 @@ async function background(step, t) {
 /** The pair's JSON */
 function summary(server) {
 	return {
+		pair: "eg2_264",
 		rev: server.pair.rev,
 		count: server.pair.rows.length + 1,
 		invalid: [],

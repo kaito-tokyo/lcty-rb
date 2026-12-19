@@ -67,7 +67,7 @@ CREATE TABLE c_recordcount (cid TEXT PRIMARY KEY, count INTEGER NOT NULL);  -- c
 
 ## Semantic search (browser)
 
-- The server embeds the query with the prefix `task: search result | query: ` (`vectors.eg2_264.embed` of `/v1/rpc`);
+- The server embeds the query with the prefix `task: search result | query: ` (`vectors.active_264.embed` of `/v1/rpc`);
   it embedded every user and model message with `title: none | text: ` (EmbeddingGemma 2's recommended prompts).
   Titles are not embedded because they can change ([LCTYSP-0019](LCTYSP-0019_server-embedding.md)).
 - Scoring runs in the browser over the worker's copy of the vector pair (256 dims, brute force with WASM SIMD) and
@@ -77,7 +77,7 @@ CREATE TABLE c_recordcount (cid TEXT PRIMARY KEY, count INTEGER NOT NULL);  -- c
 ## Merging (browser)
 
 ```
-browser → /v1/rpc vectors.eg2_264.embed {text} ┐ in parallel
+browser → /v1/rpc vectors.active_264.embed {text} ┐ in parallel
 browser → POST /v1/search {q, tags}           ┘
 browser: vector search over the worker's copy of the vector pair, each hit counted for its round
 browser: merge with RRF (score = Σ 1 / (60 + rank)), keep the best round per conversation (up to 30)

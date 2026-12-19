@@ -11,11 +11,11 @@ Feature: LCTYSP-1013 The semantic search worker
   The worker is started with new Worker(siteUrl("fuzzy_search.worker.js")) (a classic worker; js/search/vectors.js
   starts it, LCTYSP-1011). It answers each message with a message of the same id. { op: "load", summary } brings its
   copy of the server's vector pair up to date and answers { rows }, the number of rows of the copy. The pair is
-  /v1/vectors.eg2_264.json, .dat and .idx of the worker's own site, found from its own URL: a message names no URL to
-  fetch. It fetches the pair's JSON ({ rev, count, invalid }), or takes it from summary when the message has one (checked
+  /v1/vectors.active_264.json and the named .dat and .idx files of the worker's own site, found from its own URL.
+  It fetches the pair's JSON ({ pair, rev, count, invalid }), or takes it from summary when the message has one (checked
   as the JSON is), and then, with Range and
   If-Match of the generation rev, the records of .dat (256 Float32 and 32 zero bytes each, 1,056 bytes) and of .idx (16
-  bytes each) that the copy lacks, never record 0, the header. Another generation replaces the copy; the same one
+  bytes each) that the copy lacks, never record 0, the header. A different pair or generation replaces the copy. The same pair and generation
   fetches only the records past its end, and one with fewer records than the copy is an older summary, which changes
   nothing (records are only added within a generation). The rows of the invalid ranges are filled with NaN, so they never score. A 412
   starts again from the JSON, three times at most. { op: "search", query, k, allow } scores the 256-dimension query
@@ -27,7 +27,7 @@ Feature: LCTYSP-1013 The semantic search worker
   rows of the pair are records 1 and on: "the rows of "a" and "b"" are records 1 and 2.
 
   Background:
-    Given the vector pair of /v1/vectors.eg2_264.json, .dat and .idx is answered by the test
+    Given the vector pair of /v1/vectors.active_264.json and the named .dat and .idx files is answered by the test
     And the worker is started
 
   Scenario: Loading fetches the JSON and the rows from record 1, and answers the row count
@@ -112,6 +112,14 @@ Feature: LCTYSP-1013 The semantic search worker
     When the worker is sent a load of the pair
     Then it answers with the message's id and 1 rows
     And .dat was requested again, with bytes=1056-2111 and If-Match "2"
+    And a search with k 3 answers the ids "c"
+
+  Scenario: A different pair replaces the copy even with the same revision
+    Given the pair holds the rows of "a" and "b" in the generation 1
+    And the worker has loaded it
+    And the active pair changes to "0123abcd_264" with only the row of "c" and the same revision
+    When the worker is sent a load of the pair
+    Then it answers with the message's id and 1 rows
     And a search with k 3 answers the ids "c"
 
   Scenario: Rows in the invalid ranges are never answered

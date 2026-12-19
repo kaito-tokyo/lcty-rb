@@ -29,7 +29,7 @@ export interface SearchPanel {
  * Wire the sidebar's search box to its conversation list.
  * list: the <lcty-conv-list> element; box: the search box; status: the status display; rpc: the tab's connection to
  * /v1/rpc, over which the query is embedded (tabRpc by default; the tests give their own); onNotify: how the panel
- * receives the notification vectors.eg2_264.changed of that connection, which keeps the copy of the vector pair up to
+ * receives the notification vectors.active_264.changed of that connection, which keeps the copy of the vector pair up to
  * date (onTabNotify by default, so the panel is made before the tab's connection opens).
  * A query is split on whitespace: `tag:<name>` terms filter by tag (tag:C# and tag:c~23 are one tag, as conversations
  * refer to tags by the file-name part, LCTYSP-0009) and the rest is the search text.

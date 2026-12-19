@@ -450,7 +450,8 @@ module Lcty
     # The methods named after the vector pair (that of the model of the settings until lib/embedding.rb is started,
     # when they answer UNAVAILABLE): vectors.<name>.embed
     def vector_methods
-      { "vectors.#{Chatty::Embedding.name || Chatty::Embedding.pair_name}.embed" => EMBED }
+      name = Chatty::Embedding.name || Chatty::Embedding.pair_name
+      { "vectors.#{name}.embed" => EMBED, "vectors.#{Chatty::Embedding::ACTIVE_PAIR}.embed" => EMBED }
     end
 
     # Append one element of tag after the element named, and announce it with a c_html record of the element as written:

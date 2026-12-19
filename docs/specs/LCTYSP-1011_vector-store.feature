@@ -8,15 +8,15 @@
 
 Feature: LCTYSP-1011 The vector store and the query embedding
 
-  embedQuery(rpc, text) asks the server for the vector of a query: it calls vectors.eg2_264.embed with { text } on the
+  embedQuery(rpc, text) asks the server for the vector of a query: it calls vectors.active_264.embed with { text } on the
   connection given and decodes the answer's vector, the base64 of 256 Float32 LE, into a Float32Array of 256. An
   answer of another length rejects; a rejection of the call passes through.
 
   createVectorStore() makes the client of the semantic search worker /fuzzy_search.worker.js (LCTYSP-1013, started from
   siteUrl() of js/site.js), which starts on first use. refresh() brings the worker's copy of the vector pair up to date
-  from /v1/vectors.eg2_264.json, fetching the records of /v1/vectors.eg2_264.dat and /v1/vectors.eg2_264.idx it lacks by
+  from /v1/vectors.active_264.json, fetching the records of /v1/vectors.eg2_264.dat and /v1/vectors.eg2_264.idx it lacks by
   Range (concurrent calls share one load), and sets size, the row count. changed(summary) is the notification
-  vectors.eg2_264.changed: it brings a copy the worker has up to date from summary, without the JSON, and does nothing
+  vectors.active_264.changed: it brings a copy the worker has up to date from summary, without the JSON, and does nothing
   before the first load. The loads run one at a time. createVectorStore({ actor }) is given the actorId of the tab's
   connection (null without one): after a refresh made with an actorId, the notifications of that connection keep the
   copy up to date, so refresh() fetches nothing while the actorId is the same and no notification has failed. search(q,
@@ -29,13 +29,13 @@ Feature: LCTYSP-1011 The vector store and the query embedding
   The pair served has its header as record 0 and the rows from record 1, as the server writes it.
 
   Scenario: A query is embedded by the server
-    Given a connection whose vectors.eg2_264.embed answers the base64 of 256 Float32 LE, 0.5 in the first and -0.25 in the last
+    Given a connection whose vectors.active_264.embed answers the base64 of 256 Float32 LE, 0.5 in the first and -0.25 in the last
     When embedQuery embeds "closures" over it
-    Then vectors.eg2_264.embed was called once with { text: "closures" }
+    Then vectors.active_264.embed was called once with { text: "closures" }
     And it resolves with a Float32Array of 256, 0.5 in the first, -0.25 in the last and 0 in the others
 
   Scenario Outline: An answer that is not 256 floats rejects
-    Given a connection whose vectors.eg2_264.embed answers the base64 of <bytes> bytes
+    Given a connection whose vectors.active_264.embed answers the base64 of <bytes> bytes
     When embedQuery embeds "closures" over it
     Then it rejects with "wrong query dimensions (<floats> ≠ 256)"
 
@@ -46,7 +46,7 @@ Feature: LCTYSP-1011 The vector store and the query embedding
       | 0     | 0      |
 
   Scenario: A failed call of the connection passes through
-    Given a connection whose vectors.eg2_264.embed rejects with "semantic search is unavailable"
+    Given a connection whose vectors.active_264.embed rejects with "semantic search is unavailable"
     When embedQuery embeds "closures" over it
     Then it rejects with "semantic search is unavailable"
 

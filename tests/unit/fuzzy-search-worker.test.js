@@ -15,9 +15,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, publicUrl, routeFetch, scenario } from "./node-unit.js";
 
-const JSON_PATH = "/v1/vectors.eg2_264.json";
-const DAT = "/v1/vectors.eg2_264.dat";
-const IDX = "/v1/vectors.eg2_264.idx";
+const JSON_PATH = "/v1/vectors.active_264.json";
 const DIM = 256;
 const REC = 1056;
 const ID = 16;
@@ -90,6 +88,7 @@ const abort = () => {
  */
 async function background(step, t) {
 	const server = {
+		pair: "eg2_264",
 		rev: 1,
 		rows: [],
 		invalid: [],
@@ -104,7 +103,7 @@ async function background(step, t) {
 		workers: {},
 	};
 	await step(
-		"Given the vector pair of /v1/vectors.eg2_264.json, .dat and .idx is answered by the test",
+		"Given the vector pair of /v1/vectors.active_264.json and the named .dat and .idx files is answered by the test",
 		() => {
 			routeFetch(t, (request) => {
 				const { host, pathname: path } = new URL(request.url);
@@ -113,6 +112,7 @@ async function background(step, t) {
 					const n = ++server.requests.json;
 					if (server.fail.json) return server.fail.json(request);
 					const body = server.json ?? {
+						pair: server.pair,
 						rev: server.rev,
 						count: server.rows.length + 1,
 						invalid: server.invalid,
@@ -120,8 +120,10 @@ async function background(step, t) {
 					server.onJson(n);
 					return Response.json(body);
 				}
-				const key = { [DAT]: "dat", [IDX]: "idx" }[path];
-				if (key) return pairFile(server, key, request);
+				for (const key of ["dat", "idx"]) {
+					if (path === `/v1/vectors.${server.pair}.${key}`)
+						return pairFile(server, key, request);
+				}
 				if (path === "/bdot264.wasm") {
 					server.requests.wasm++;
 					return server.wasm(request);
@@ -491,6 +493,25 @@ scenario("A new generation replaces the copy", async ({ step, t }) => {
 });
 
 scenario(
+	"A different pair replaces the copy even with the same revision",
+	async ({ step, t }) => {
+		const server = await background(step, t);
+		await givenAB(step, server);
+		await givenLoaded(step, server);
+		await step(
+			'And the active pair changes to "0123abcd_264" with only the row of "c" and the same revision',
+			() => {
+				server.pair = "0123abcd_264";
+				server.rows = scored([["c", 0.75]]);
+			},
+		);
+		const result = await whenLoad(step, server);
+		await thenRows(step, result, 1);
+		await thenSearchAnswers(step, server, ["c"]);
+	},
+);
+
+scenario(
 	"Rows in the invalid ranges are never answered",
 	async ({ step, t }) => {
 		const server = await background(step, t);
@@ -581,7 +602,7 @@ scenario(
 			"When the worker is sent a load of the pair with the summary of the generation 1, 3 records and no invalid range",
 			async () => {
 				result = await load(server, "w", {
-					summary: { rev: 1, count: 3, invalid: [] },
+					summary: { pair: "eg2_264", rev: 1, count: 3, invalid: [] },
 				});
 			},
 		);
@@ -603,7 +624,7 @@ scenario(
 			'When the worker is sent a load of the pair with the summary {"rev": 1, "count": 3, "invalid": [["x", 2]]}',
 			async () => {
 				result = await load(server, "w", {
-					summary: { rev: 1, count: 3, invalid: [["x", 2]] },
+					summary: { pair: "eg2_264", rev: 1, count: 3, invalid: [["x", 2]] },
 				});
 			},
 		);
