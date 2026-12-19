@@ -73,6 +73,12 @@ Feature: LCTYSP-3028 Embedding on the server
     Then the result's vector is the base64 of 256 Float32 LE, the vector of "task: search result | query: closures"
     And initialize lists vectors.eg2_264.embed among the methods the server receives
 
+  Scenario: Browser search uses the configured non-default model
+    Given a data directory with the conversation "c1" holding a system message, a user message and a model reply
+    When the embedding is started with a non-default model
+    Then the active summary and notifications name the configured pair
+    And the active embedding method returns the vector for the query
+
   Scenario: Without an embedding server a query is unavailable
     Given the embedding is started with --no-embedding
     When vectors.eg2_264.embed is called with the text "closures"

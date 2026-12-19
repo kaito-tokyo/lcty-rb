@@ -6,8 +6,8 @@
 
 import { siteUrl } from "../site.js";
 
-// The vector pair of the server's default embedding model
-export const PAIR = "eg2_264";
+// The vector pair selected by the server
+export const PAIR = "active_264";
 const DIM = 256;
 
 /** The query vector of text, embedded by the server: 256 Float32, L2-normalized. */
@@ -116,7 +116,7 @@ export function createVectorStore({ actor = () => null } = {}) {
 			return enqueue(null, by);
 		},
 
-		/** vectors.eg2_264.changed: apply its summary to a copy the worker has (none: the next refresh loads it) */
+		/** vectors.active_264.changed: apply its summary to a copy the worker has (none: the next refresh loads it) */
 		changed(summary) {
 			if (!state.loaded && !state.running && !state.queued)
 				return Promise.resolve();

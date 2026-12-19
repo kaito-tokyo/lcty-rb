@@ -325,3 +325,75 @@ scenario("close() closes the socket and opens no other", async ({ step }) => {
 		},
 	);
 });
+
+scenario(
+	"A failed initialization rejects calls waiting to be sent",
+	async ({ step }) => {
+		const f = await background(step);
+		let error;
+		let retry;
+		await step(
+			"When c.list is called and the first socket closes before initialize answers",
+			() => {
+				f.sockets[0].open();
+				f.rpc.call("c.list").catch((e) => {
+					error = e;
+				});
+				f.sockets[0].close();
+			},
+		);
+		await step(
+			"Then the waiting call rejects because the connection was lost",
+			async () => {
+				await settle();
+				expect(error?.message).toBe("the connection was lost");
+			},
+		);
+		await step(
+			"When c.list is called during the retry delay and the next socket initializes",
+			async () => {
+				retry = f.rpc.call("c.list");
+				f.timers[0].fn();
+				f.sockets[1].open();
+				await answerLast(f.sockets[1], { actorId: "actor-2" });
+			},
+		);
+		await step(
+			"Then the next socket sends the call and delivers its result",
+			async () => {
+				expect(f.sockets[1].sent.at(-1).method).toBe("c.list");
+				await answerLast(f.sockets[1], { items: [] });
+				expect(await retry).toEqual({ items: [] });
+			},
+		);
+	},
+);
+
+scenario(
+	"Closing during the retry delay rejects waiting calls and prevents reconnection",
+	async ({ step }) => {
+		const f = await background(step);
+		let error;
+		await step(
+			"When the first socket closes and c.list is called during the retry delay",
+			() => {
+				f.sockets[0].close();
+				f.rpc.call("c.list").catch((e) => {
+					error = e;
+				});
+			},
+		);
+		await step("And close() is called and the scheduled retry fires", () => {
+			f.rpc.close();
+			f.timers[0].fn();
+		});
+		await step(
+			"Then the waiting call rejects because the client closed and no new socket opens",
+			async () => {
+				await settle();
+				expect(error?.message).toBe("the connection is closed");
+				expect(f.sockets).toHaveLength(1);
+			},
+		);
+	},
+);

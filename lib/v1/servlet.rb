@@ -86,15 +86,18 @@ module Chatty
         pair = Embedding.pair
         return false unless m
         return json(res, 503, 'error' => 'the vector pair is not open') if pair.nil?
+        if m[1] == Embedding::ACTIVE_PAIR && m[2] == 'json'
+          return serve_summary(pair.summary.merge('pair' => Embedding.name), req, res)
+        end
         return false unless m[1] == Embedding.name
-        return serve_summary(pair, req, res) if m[2] == 'json'
+        return serve_summary(pair.summary, req, res) if m[2] == 'json'
 
         serve_range(pair, m[2].to_sym, req, res)
       end
 
       # The JSON of the pair, revalidated by an ETag of its content
-      def serve_summary(pair, req, res)
-        body = JSON.generate(pair.summary)
+      def serve_summary(summary, req, res)
+        body = JSON.generate(summary)
         etag = %("#{Digest::SHA256.hexdigest(body)[0, 32]}")
         res['ETag'] = etag
         res['Cache-Control'] = 'no-cache'

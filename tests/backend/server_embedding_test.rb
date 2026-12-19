@@ -93,9 +93,9 @@ class ServerEmbeddingTest < Lcty::Scenarios
     id.sub(/\A(?:msg-[um]-|sys-)/, '')
   end
 
-  def start(enabled: true)
+  def start(enabled: true, repo: Embedding::LlamaServer::DEFAULT_REPO)
     Embedding.start(data_dir: @dir, conv_dir: ConvStore::DIR, enabled: enabled, command: FAKE,
-                    repo: Embedding::LlamaServer::DEFAULT_REPO, log: @log)
+                    repo: repo, log: @log)
   end
 
   # The embedding is started and has embedded every message queued at startup
@@ -176,8 +176,8 @@ class ServerEmbeddingTest < Lcty::Scenarios
     end
     step('And a change was announced as vectors.eg2_264.changed with the summary of the pair') do
       refute_empty @notes
-      assert_equal ['vectors.eg2_264.changed'], @notes.map(&:first).uniq
-      assert_equal Embedding.pair.summary, @notes.last[1]
+      named = @notes.select { |method, _| method == 'vectors.eg2_264.changed' }
+      assert_equal Embedding.pair.summary, named.last[1]
     end
   end
 
@@ -312,6 +312,27 @@ class ServerEmbeddingTest < Lcty::Scenarios
     step('And initialize lists vectors.eg2_264.embed among the methods the server receives') do
       receives = rpc('initialize', 'capabilities' => { 'receives' => [] })['result']['capabilities']['receives']
       assert_includes receives, 'vectors.eg2_264.embed'
+    end
+  end
+
+  scenario 'Browser search uses the configured non-default model' do
+    step('Given a data directory with the conversation "c1" holding a system message, a user message and a model reply') { background }
+    step('When the embedding is started with a non-default model') do
+      start(repo: 'someone/other-GGUF:Q4_0')
+      assert Embedding.server.wait_ready(10), @log.string
+      assert Embedding.indexer.drain, @log.string
+    end
+    step('Then the active summary and notifications name the configured pair') do
+      res = http('GET', '/v1/vectors.active_264.json')
+      assert_equal '200', res.code
+      summary = Embedding.pair.summary.merge('pair' => Embedding.name)
+      assert_equal summary, JSON.parse(res.body)
+      assert_equal ['vectors.active_264.changed', summary], @notes.last
+      assert_equal '206', http('GET', "/v1/vectors.#{Embedding.name}.idx", 'Range' => 'bytes=16-31').code
+    end
+    step('And the active embedding method returns the vector for the query') do
+      res = rpc('vectors.active_264.embed', 'text' => 'closures')
+      assert_equal expected_row('task: search result | query: closures')[0, 1024], Base64.strict_decode64(res.dig('result', 'vector'))
     end
   end
 

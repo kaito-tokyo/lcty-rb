@@ -17,6 +17,7 @@ require_relative 'embedding/indexer'
 
 module Chatty
   module Embedding
+    ACTIVE_PAIR = 'active_264'
     QUERY_PREFIX = 'task: search result | query: '
     UUID = '[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
     # A whole line of a user or model lcty-msg (data-role comes first, then the id: the one order of LCTYSP-0013)
@@ -102,7 +103,10 @@ module Chatty
       end
 
       def changed
-        notifier&.call("vectors.#{@name}.changed", @pair.summary)
+        return unless notifier
+        summary = @pair.summary
+        notifier.call("vectors.#{@name}.changed", summary)
+        notifier.call("vectors.#{ACTIVE_PAIR}.changed", summary.merge('pair' => @name))
       end
     end
   end

@@ -14,7 +14,7 @@ SPDX-License-Identifier: Apache-2.0
   `message_rounds` of `GET /v1/conversations` ([LCTYSP-1019](LCTYSP-1019_search-panel.feature)). The registration of
   [LCTYSP-0008](LCTYSP-0008_vector-binary.md), its SQLite DB, `embed.js` and the setting `embedding_model` are gone. The
   query's vector comes back as bytes in base64 ([Query embedding](#query-embedding)). The search panel receives
-  `vectors.eg2_264.changed` over the tab's connection and brings the worker's copy up to date from it; a search fetches
+  `vectors.active_264.changed` over the tab's connection and brings the worker's copy up to date from it; a search fetches
   the JSON only when the copy is not followed so (no copy yet, another connection, or a failed load,
   [LCTYSP-1011](LCTYSP-1011_vector-store.feature)). Not done: only `lcty-msg` files are embedded (a file of LCTYSP-0003
   has no semantic search until `tools/convert.rb` converts it).
@@ -246,6 +246,10 @@ begins a new generation:
 
 - **The URLs** are `/v1/vectors.eg2_264.dat`, `/v1/vectors.eg2_264.idx` and `/v1/vectors.eg2_264.json`, named after the
   pair as the distribution files are today.
+- **The browser discovers the configured pair** from `/v1/vectors.active_264.json`. This summary includes its name in
+  `pair` so the worker can fetch the named binary files. A different name replaces the worker's copy even if the
+  revisions match. The browser calls `vectors.active_264.embed` and receives `vectors.active_264.changed`, which
+  carries the same fields as the active summary. The model-specific URLs and methods are also available.
 - **`.dat` and `.idx` are served with `Range`,** with the generation in `If-Match`. Their `ETag` is `"<rev>"`, the
   generation's `rev` in decimal, so a request carries `If-Match: "<rev>"`; one for another generation than the current
   one is answered 412, and the browser starts again from the JSON. Only `bytes=<first>-<last>` is supported; the answer
