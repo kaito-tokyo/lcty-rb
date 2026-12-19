@@ -100,6 +100,12 @@ Feature: LCTYSP-3004 The search index
     Given a new index with a round of two parts that both mention "zebra" three times, and two rounds that mention it once
     Then a keyword search for "zebra" with the limit 2 finds two rounds, the first of them first
 
+  Scenario: Keyword search looks past chunks that cannot fill the limit
+    Given a recent round with ten parts that mention "都" and an older round that also mentions "都"
+    Then a keyword search for "都" with the limit 2 finds both rounds
+    Given five rounds containing only "zebra" and a round containing "zebra 都"
+    Then a keyword search for "zebra 都" with the limit 1 finds the round that contains both
+
   Scenario: A snippet starts shortly before the first matching term
     Given a new index with a round of 200 "x", the word "needle" and 200 "y"
     When a keyword search for "needle" finds it

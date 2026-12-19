@@ -267,6 +267,25 @@ class SearchIndexTest < Lcty::Scenarios
     end
   end
 
+  scenario 'Keyword search looks past chunks that cannot fill the limit' do
+    index = nil
+    step('Given a recent round with ten parts that mention "都" and an older round that also mentions "都"') do
+      index = new_index
+      index.sync('c1', round('new', '', '都' * 60_000, '2026-12-19'))
+      index.sync('c2', round('old', '', '都', '2026-12-18'))
+    end
+    step('Then a keyword search for "都" with the limit 2 finds both rounds') do
+      assert_equal %w[new old], ids_of(index.keyword_search('都', limit: 2))
+    end
+    step('Given five rounds containing only "zebra" and a round containing "zebra 都"') do
+      5.times { |i| index.sync("z#{i}", round("z#{i}", '', 'zebra')) }
+      index.sync('both', round('both', '', "zebra 都 #{'x' * 5000}"))
+    end
+    step('Then a keyword search for "zebra 都" with the limit 1 finds the round that contains both') do
+      assert_equal ['both'], ids_of(index.keyword_search('zebra 都', limit: 1))
+    end
+  end
+
   scenario 'A snippet stays on the term when normalizing changes the length of the text before it' do
     index = result = nil
     text = "#{'㍿' * 100} needle #{'y' * 200}"

@@ -161,11 +161,8 @@ module Chatty
       allowed_set = allowed && allowed.each_with_object({}) { |c, h| h[c] = true }
       terms = self.class.normalize(q).split(/\s+/).reject(&:empty?)
       @mutex.synchronize do
-        seen = {}
-        lexical_search(terms, limit, allowed_set).each_with_object([]) do |(id, conv, text), out|
-          next if seen[id]
-          seen[id] = true
-          out << { 'id' => id, 'conv_id' => conv, 'snippet' => snippet(text, terms) }
+        lexical_search(terms, limit, allowed_set).map do |id, conv, text|
+          { 'id' => id, 'conv_id' => conv, 'snippet' => snippet(text, terms) }
         end
       end
     end
@@ -220,25 +217,32 @@ module Chatty
     # Keyword search. Terms of 3+ characters are split into trigrams, matched with OR and ranked by bm25 (partial hits despite wording).
     # Terms under 3 characters (like 京都) cannot use trigrams, so require them in the text. [[msg_id, conv_id, text], …]
     def lexical_search(terms, limit, allowed)
-      return [] if terms.empty?
+      return [] if terms.empty? || limit <= 0 || (allowed && allowed.empty?)
       grams = terms.select { |t| t.length >= 3 }.flat_map { |t| (0..t.length - 3).map { |i| t[i, 3] } }.uniq.first(64)
       short = terms.select { |t| t.length < 3 }
-      cap = allowed ? 100_000 : limit * 4
       if grams.empty?
         where = short.map { 'chunks_fts.text LIKE ? ESCAPE \'\\\'' }.join(' AND ')
         binds = short.map { |t| "%#{t.gsub(/[\\%_]/) { |c| "\\#{c}" }}%" }
-        rows = @db.execute("SELECT c.msg_id, c.conv_id, c.text FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid " \
-                           "WHERE #{where} ORDER BY c.at DESC LIMIT ?", binds + [cap])
+        sql = "SELECT c.msg_id, c.conv_id, c.text FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid " \
+              "WHERE #{where} ORDER BY c.at DESC"
       else
         match = grams.map { |g| "\"#{g.gsub('"', '""')}\"" }.join(' OR ')
-        rows = @db.execute(<<~SQL, [match, cap])
+        binds = [match]
+        sql = <<~SQL
           SELECT c.msg_id, c.conv_id, c.text, chunks_fts.text FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid
-          WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?
+          WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts)
         SQL
-        rows = rows.select { |r| short.all? { |t| r[3].include?(t) } } unless short.empty?
       end
-      rows = rows.select { |r| allowed[r[1]] } if allowed
-      rows.uniq(&:first).first(limit).map { |r| r[0, 3] } # One row per round: limit counts rounds, not their parts
+      seen = {}
+      @db.prepare(sql) do |statement|
+        statement.execute(binds).each do |id, conv, text, normalized|
+          next if seen.key?(id) || (allowed && !allowed[conv])
+          next if normalized && short.any? { |term| !normalized.include?(term) }
+          seen[id] = [id, conv, text]
+          break if seen.size == limit
+        end
+      end
+      seen.values
     end
 
     def snippet(text, terms, width = 140)
