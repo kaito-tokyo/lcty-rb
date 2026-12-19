@@ -63,3 +63,14 @@ Feature: LCTYSP-1022 The RPC client
     Given the socket is open and initialized
     When close() is called
     Then the socket is closed, no new socket is waited for, and a call rejects
+
+  Scenario: A failed initialization rejects calls waiting to be sent
+    When c.list is called and the first socket closes before initialize answers
+    Then the waiting call rejects because the connection was lost
+    When c.list is called during the retry delay and the next socket initializes
+    Then the next socket sends the call and delivers its result
+
+  Scenario: Closing during the retry delay rejects waiting calls and prevents reconnection
+    When the first socket closes and c.list is called during the retry delay
+    And close() is called and the scheduled retry fires
+    Then the waiting call rejects because the client closed and no new socket opens

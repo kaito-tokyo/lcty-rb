@@ -48,8 +48,8 @@ export interface RpcClient {
 	actorId: string | null;
 	/**
 	 * Send a request (params {} by default) once the current socket is ready, and resolve to its result. Rejects with
-	 * an RpcError for an error answer, with "the connection was lost" when the socket closes first, and with "the
-	 * connection is closed" after close().
+	 * an RpcError for an error answer, with "the connection was lost" when the socket disconnects during initialization
+	 * or before it answers, and with "the connection is closed" when close() interrupts the call or has already run.
 	 */
 	call(method: string, params?: object): Promise<unknown>;
 	/** Close the connection for good: it is not reopened. */
@@ -66,7 +66,7 @@ export function connectRpc(options?: ConnectRpcOptions): RpcClient;
 //
 // RETRY_MIN_MS / RETRY_MAX_MS: the first and the longest wait before reopening the socket (1 s and 30 s).
 //
-// pending maps a request id to its { resolve, reject }. ready is a promise that resolves once initialize has answered
-// on the current socket; notReady() makes a new one for the next socket, so requests sent until it is ready wait for
-// it. A socket whose initialize fails is closed, which reconnects. receive(text) ignores messages that are not JSON
-// objects and answers to unknown ids.
+// pending maps a request id to its { resolve, reject }. ready resolves with no value once initialize has answered on
+// the current socket, or with an error if the connection closes first. notReady() creates the promise for the next
+// socket before the retry delay. A socket whose initialize fails is closed, which reconnects. receive(text) ignores
+// messages that are not JSON objects and answers to unknown ids.
