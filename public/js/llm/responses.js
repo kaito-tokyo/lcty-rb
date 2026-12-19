@@ -78,4 +78,5 @@ export async function* streamResponses(opts) {
 				return;
 		}
 	}
+	throw new Error("The reply stream ended before completion");
 }

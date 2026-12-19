@@ -108,10 +108,10 @@ Feature: LCTYSP-1007 Streaming a reply through the Responses API
     When the reply is streamed
     Then it yields only {"type": "text", "delta": "a"}
 
-  Scenario: A stream that ends without response.completed yields only its deltas
+  Scenario: A stream that ends before a terminal event reports an error
     Given the reply streams the text delta "a" and then ends
     When the reply is streamed
-    Then it yields only {"type": "text", "delta": "a"}
+    Then it yields {"type": "text", "delta": "a"} and throws "The reply stream ended before completion"
 
   Scenario: Other events and data that is not JSON are skipped
     Given the reply streams response.created, the data "not json", response.output_text.done, the text delta "a" and response.completed

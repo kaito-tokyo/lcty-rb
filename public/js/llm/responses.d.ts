@@ -41,8 +41,8 @@ export interface StreamOptions {
  * POST <base_url>/v1/responses with stream: true and yield the common events: response.output_text.delta as text,
  * response.reasoning_text.delta as thinking, response.completed and response.incomplete (incomplete: true) as done,
  * and response.failed and error as error; the stream ends after done, error or data [DONE]. Data that is not JSON is
- * skipped. A response that is not ok throws "HTTP <status>: <message>", the message being the body's error.message or
- * the status text.
+ * skipped. EOF before a terminal event throws. A response that is not ok throws "HTTP <status>: <message>", the
+ * message being the body's error.message or the status text.
  *
  * The body is backend.extra, then extraBody, then model, stream: true and input (and instructions when given). Whether
  * the model thinks is left to llama-server (its defaults / chat template): no enable_thinking is sent (LCTYSP-0002).
