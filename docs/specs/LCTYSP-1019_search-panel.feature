@@ -12,8 +12,8 @@ Feature: LCTYSP-1019 The search panel of the sidebar
   (LCTYSP-0014): their meta and number of elements (api/meta-db.js, lcty_c) and their tags (api/lcty-t.js, t_has_many_c
   of lcty_t, in the order of the tag files, undefined tags after), newest first, read again whenever this tab has stored
   a change of them. tag:name terms filter by tag; other text is searched by keywords on the server (POST /v1/search) and
-  semantically: the server embeds the query (vectors.eg2_264.embed over the tab's /v1/rpc connection, rpc()) and the
-  search worker scores it against its copy of the server's vector pair, which the notification vectors.eg2_264.changed
+  semantically: the server embeds the query (vectors.active_264.embed over the tab's /v1/rpc connection, rpc()) and the
+  search worker scores it against its copy of the server's vector pair, which the notification vectors.active_264.changed
   of that connection (onNotify) keeps up to date. A semantic hit is a user or model message; GET /v1/conversations says
   the round of each (message_rounds), and each round counts once, with its best message. The two are merged with RRF,
   keeping the best round of each conversation. Rounds without a snippet get one from POST /v1/snippets. The panel's
@@ -23,7 +23,7 @@ Feature: LCTYSP-1019 The search panel of the sidebar
   Background:
     Given a page on the server's origin
     And a search box, a status and a <lcty-conv-list> in the page
-    And POST /v1/search, POST /v1/snippets, GET /v1/conversations and the vector pair are answered by the test, and vectors.eg2_264.embed by the tab's connection
+    And POST /v1/search, POST /v1/snippets, GET /v1/conversations and the vector pair are answered by the test, and vectors.active_264.embed by the tab's connection
     And t.list of the tab's connection defines at the version "b007.1" the tags "y" and then "x", with the ETag "t1"
     And the lists of the tab's connection hold at the version "b007.1" "a" (4 elements, tags "w", "x" and "y", newest), "b" (2 elements, tag "x") and "c" (6 elements, no tags, oldest)
 
@@ -138,7 +138,7 @@ Feature: LCTYSP-1019 The search panel of the sidebar
     And POST /v1/search returns the round "r-b" of "b" with a snippet
     And POST /v1/snippets returns snippets for "r-a" and "r-c"
     When setQuery searches "hello"
-    Then vectors.eg2_264.embed is asked for the text "hello"
+    Then vectors.active_264.embed is asked for the text "hello"
     And the list shows "b", "a" and "c", in the order of 1/61 + 1/62, 1/61 and 1/63
     And the sources of "b" are "keyword" and "semantic:0.535", of "a" "semantic:0.802" and of "c" "semantic:0.267"
     And POST /v1/snippets is sent the rounds "r-a" and "r-c" with the query "hello", and their snippets are shown
@@ -178,10 +178,10 @@ Feature: LCTYSP-1019 The search panel of the sidebar
     And POST /v1/search returns no rounds
     And setQuery has searched "hello"
     And the vector pair now holds "r-a", "r-b" and "r-c", which the query scores 0.802, 0.535 and 0.267
-    When the tab's connection notifies vectors.eg2_264.changed with the summary of the pair
+    When the tab's connection notifies vectors.active_264.changed with the summary of the pair
     And setQuery searches "world"
     Then the list shows "a", "b" and "c"
-    And GET /v1/vectors.eg2_264.json was fetched once
+    And GET /v1/vectors.active_264.json was fetched once
 
   Scenario Outline: Without semantic search the keyword results are shown with a notice
     Given the lists have been read into the copies and refresh() has shown them
@@ -194,6 +194,6 @@ Feature: LCTYSP-1019 The search panel of the sidebar
 
     Examples:
       | failure                                                                | error                                  |
-      | vectors.eg2_264.embed answers the error 7 "no embedding server"        | no embedding server                    |
-      | GET /v1/vectors.eg2_264.json answers with the status 503               | failed to fetch the vectors (HTTP 503) |
+      | vectors.active_264.embed answers the error 7 "no embedding server"        | no embedding server                    |
+      | GET /v1/vectors.active_264.json answers with the status 503               | failed to fetch the vectors (HTTP 503) |
       | GET /v1/conversations answers with the status 500 and "boom"           | 500 boom                               |

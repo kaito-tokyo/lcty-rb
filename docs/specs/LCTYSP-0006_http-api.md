@@ -59,6 +59,7 @@ vectors ([LCTYSP-0019](LCTYSP-0019_server-embedding.md)).
 | GET    | `/v1/vectors.eg2_264.json`                           | The pair's generation, its number of records and its invalid rows: `{rev, count, invalid: [[first, last], …]}`, with an `ETag` of its content (304 when unchanged); 503 before the pair is open. |
 | GET    | `/v1/vectors.eg2_264.dat`, `/v1/vectors.eg2_264.idx` | The rows (1,056 bytes each) and the ids (16 bytes each) of the pair, by `Range: bytes=<first>-<last>` (206) or whole (200). `ETag: "<rev>"`; `If-Match` of another generation is 412.            |
 
+- `/v1/vectors.active_264.json` gives the active pair's summary with an additional `pair` field naming the files to read.
 - `eg2_264` names the pair of the default embedding model; another `--embedding-hf-repo` names another one
   ([LCTYSP-0019](LCTYSP-0019_server-embedding.md#settings)). A query is embedded over `/v1/rpc`
   (`vectors.eg2_264.embed`, [LCTYSP-0012](LCTYSP-0012_rpc-protocol.md)).

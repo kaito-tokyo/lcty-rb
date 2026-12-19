@@ -39,7 +39,7 @@ export function connectRpc({
 	const pending = new Map(); // id => { resolve, reject }
 	let nextId = 0;
 	let ws = null;
-	let ready = null; // resolves once initialize has answered on the current socket
+	let ready = null;
 	let markReady = null;
 	let closed = false;
 	let delay = RETRY_MIN_MS;
@@ -59,7 +59,11 @@ export function connectRpc({
 
 	async function call(method, params = {}) {
 		if (closed) throw new Error("the connection is closed");
-		await ready;
+		const connection = ready;
+		const error = await connection;
+		if (error) throw error;
+		if (closed) throw new Error("the connection is closed");
+		if (connection !== ready) throw new Error("the connection was lost");
 		return request(method, params);
 	}
 
@@ -104,25 +108,32 @@ export function connectRpc({
 	}
 
 	function open() {
-		ws = new WebSocketImpl(String(url));
-		ws.onmessage = (e) => receive(e.data);
-		ws.onopen = async () => {
+		if (closed) return;
+		const socket = new WebSocketImpl(String(url));
+		ws = socket;
+		socket.onmessage = (e) => receive(e.data);
+		socket.onopen = async () => {
+			const connection = ready;
 			try {
 				const r = await request("initialize", {
 					capabilities: { receives },
 				});
+				if (closed || connection !== ready) return;
 				client.actorId = r.actorId;
 				delay = RETRY_MIN_MS;
 				markReady();
 				onOpen();
 			} catch {
-				ws.close();
+				socket.close();
 			}
 		};
-		ws.onclose = () => {
+		socket.onclose = () => {
 			client.actorId = null;
-			for (const p of pending.values())
-				p.reject(new Error("the connection was lost"));
+			const error = new Error(
+				closed ? "the connection is closed" : "the connection was lost",
+			);
+			markReady(error);
+			for (const p of pending.values()) p.reject(error);
 			pending.clear();
 			if (closed) return;
 			notReady();
@@ -133,7 +144,9 @@ export function connectRpc({
 	}
 
 	function close() {
+		if (closed) return;
 		closed = true;
+		markReady(new Error("the connection is closed"));
 		ws?.close();
 	}
 

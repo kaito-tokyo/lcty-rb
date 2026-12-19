@@ -174,6 +174,10 @@ paths:
     get:
       tags: [API]
       summary: The generation, the count and the invalid rows of the vector pair (LCTYSP-0019)
+  /v1/vectors.active_264.json:
+    get:
+      tags: [API]
+      summary: The configured pair's name, generation, record count and invalid rows (LCTYSP-0019)
   /v1/rpc:
     get:
       tags: [API]

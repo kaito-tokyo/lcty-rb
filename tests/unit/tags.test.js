@@ -592,13 +592,27 @@ for (const { answer, message, fulfill } of [
 	},
 	{
 		answer: "closes the stream after valid JSON without a completion event",
-		message: "Memory proposal generation did not finish",
+		message: "The reply stream ended before completion",
 		fulfill: () =>
 			new Response(
 				`data: ${JSON.stringify({
 					type: "response.output_text.delta",
 					delta: '{"proposals":[{"tag":"ruby","text":"Keep this"}]}',
 				})}\n\n`,
+				{ headers: { "Content-Type": "text/event-stream" } },
+			),
+	},
+	{
+		answer: "sends DONE after valid JSON without a completion event",
+		message: "Memory proposal generation did not finish",
+		fulfill: () =>
+			new Response(
+				sse([
+					{
+						type: "response.output_text.delta",
+						delta: '{"proposals":[{"tag":"ruby","text":"Keep this"}]}',
+					},
+				]),
 				{ headers: { "Content-Type": "text/event-stream" } },
 			),
 	},

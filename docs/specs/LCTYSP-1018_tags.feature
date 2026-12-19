@@ -360,7 +360,8 @@ Feature: LCTYSP-1018 Tags, drafts and memory
       | replies with a list                    | Could not read the proposal as JSON |
       | replies with proposals that is a text  | Could not read the proposal as JSON |
       | runs out of output tokens during reasoning | Memory proposal generation did not finish |
-      | closes the stream after valid JSON without a completion event | Memory proposal generation did not finish |
+      | closes the stream after valid JSON without a completion event | The reply stream ended before completion |
+      | sends DONE after valid JSON without a completion event | Memory proposal generation did not finish |
       | sends the error event "overloaded"     | overloaded                          |
       | answers with the status 500 and "boom" | HTTP 500: boom                      |
 

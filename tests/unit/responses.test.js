@@ -560,7 +560,7 @@ scenario("[DONE] ends the stream without a done event", async ({ step, t }) => {
 });
 
 scenario(
-	"A stream that ends without response.completed yields only its deltas",
+	"A stream that ends before a terminal event reports an error",
 	async ({ step, t }) => {
 		const llm = await background(step, t);
 		await step(
@@ -573,10 +573,15 @@ scenario(
 			backend: BACKEND,
 			input: INPUT,
 		});
-		await step('Then it yields only {"type": "text", "delta": "a"}', () => {
-			expect(result.error).toBeNull();
-			expect(result.events).toEqual([{ type: "text", delta: "a" }]);
-		});
+		await step(
+			'Then it yields {"type": "text", "delta": "a"} and throws "The reply stream ended before completion"',
+			() => {
+				expect(result.events).toEqual([{ type: "text", delta: "a" }]);
+				expect(result.error?.message).toBe(
+					"The reply stream ended before completion",
+				);
+			},
+		);
 	},
 );
 

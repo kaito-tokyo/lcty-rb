@@ -11,11 +11,11 @@
 
 import type { RpcClient } from "../api/rpc.js";
 
-/** The name of the vector pair of the server's default embedding model: its files, URLs and RPC methods. */
-export const PAIR: "eg2_264";
+/** The alias for the configured vector pair in the summary URL and RPC methods. */
+export const PAIR: "active_264";
 
 /**
- * The query vector of text: vectors.eg2_264.embed of /v1/rpc, whose answer is the 1,024 bytes of 256 Float32 LE in
+ * The query vector of text: vectors.active_264.embed of /v1/rpc, whose answer is the 1,024 bytes of 256 Float32 LE in
  * base64 (the first 256 dimensions of the model's, L2-normalized, with the prefix "task: search result | query: ").
  * Rejects with the server's RpcError (code 7 when no embedding server is ready), or when the answer is not 256 floats.
  */
@@ -29,6 +29,7 @@ export type VectorHit = [id: string, score: number];
 
 /** The pair's JSON: its generation, its number of records (the header included) and its invalid rows. */
 export interface PairSummary {
+	pair: string;
 	rev: number;
 	count: number;
 	invalid: [first: number, last: number][];
@@ -39,14 +40,14 @@ export interface VectorStore {
 	/** The number of rows loaded in the worker (0 before the first refresh or after the worker failed). */
 	readonly size: number;
 	/**
-	 * Bring the worker's copy up to date with the server's pair from GET /v1/vectors.eg2_264.json. Concurrent calls share
+	 * Bring the worker's copy up to date with the server's pair from GET /v1/vectors.active_264.json. Concurrent calls share
 	 * one load. While the notifications of the connection the copy was last loaded on keep it up to date (actor()
 	 * answers the same actorId, and no notification failed to load), it fetches nothing and waits only for the loads
 	 * already queued.
 	 */
 	refresh(): Promise<void>;
 	/**
-	 * The notification vectors.eg2_264.changed, whose parameters are the pair's JSON: bring a copy the worker has up to
+	 * The notification vectors.active_264.changed, whose parameters are the pair's JSON: bring a copy the worker has up to
 	 * date from it, without fetching the JSON, after the loads already queued (so one that arrives during the first load
 	 * is not lost). Before any load has been asked for it does nothing (the next refresh loads the pair).
 	 * Resolves when it is loaded; a failure is logged, never rejected, and makes the next refresh fetch the JSON.
