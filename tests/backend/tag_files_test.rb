@@ -457,6 +457,39 @@ class TagFilesTest < Lcty::Scenarios
     step('Then get-all gives another ETag again') { refute_equal old, etag }
   end
 
+  scenario 'A tag remains visible if the process stops before its replacement is published' do
+    path = original = old_etag = nil
+    step('Given an original tag file and its ETag') do
+      with_tags(tag('a.html'))
+      path = File.join(dir, 'a.html')
+      original = File.binread(path)
+      old_etag = etag
+    end
+    step('When the process exits after backing up the tag and before publishing its replacement') do
+      pid = fork do
+        rename = File.method(:rename)
+        interrupt = lambda do |from, to|
+          exit! 79 if to == path && File.basename(from) == 'new-0'
+
+          rename.call(from, to)
+        end
+        File.stub(:rename, interrupt) do
+          @files.replace_all({ 'tags' => [tag('a.html', 'updated')] }, old_etag)
+        end
+        exit! 1
+      end
+      assert_equal 79, Process.wait2(pid).last.exitstatus
+    end
+    step('Then the original file is still visible with the same ETag and there is a complete backup') do
+      new_files
+      assert_equal [ordered(tag('a.html'), 10)], tags
+      assert_equal original, File.binread(path)
+      assert_equal old_etag, etag
+      backups = Dir.glob(File.join(dir, '.replace-*/old/a.html'))
+      assert_equal [original], backups.map { |backup| File.binread(backup) }
+    end
+  end
+
   %w[preparing publishing].each do |phase|
     scenario "Replace-all preserves the original set after a failure (#{phase})" do
       before = old_etag = replacements = nil

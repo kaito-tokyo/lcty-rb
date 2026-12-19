@@ -246,9 +246,9 @@ module Chatty
       end
     end
 
-    # Prepare every replacement before moving any original. Keep the originals until publishing the full set succeeds.
+    # Prepare all replacements and keep backups until publication and removal of omitted files succeed.
     def replace_files(originals, tags, kept)
-      moved = []
+      undo = []
       published = []
       preserve_stage = false
       stage = Dir.mktmpdir('.replace-', @dir)
@@ -259,35 +259,38 @@ module Chatty
         write_atomic(staged, build(tag.merge('order' => (i + 1) * ORDER_STEP)))
         [staged, File.join(@dir, tag['file'])]
       end
-      save = lambda do |path|
-        backup = File.join(backup_dir, File.basename(path))
-        File.rename(path, backup)
-        moved << [backup, path]
-      end
       replacements.each do |staged, path|
+        original = backup = nil
         if File.exist?(path) || File.symlink?(path)
           original = originals.find { |old| old == path } ||
                      originals.find { |old| !File.symlink?(old) && File.identical?(old, path) }
           unless original && published.none? { |other| File.identical?(other, path) }
             raise HttpError.new(400, "the tag file #{File.basename(path).inspect} cannot be overwritten")
           end
-          save.call(original)
-          originals.delete(original)
+          backup = File.join(backup_dir, File.basename(original))
+          FileUtils.copy_entry(original, backup, true)
         end
         File.rename(staged, path)
+        undo << [backup, original || path]
         published << path
+        originals.delete(original) if original
       end
       retained = published + kept
       originals.each do |path|
         next if retained.any? { |other| File.identical?(other, path) }
 
-        save.call(path) if File.exist?(path)
+        next unless File.exist?(path)
+
+        backup = File.join(backup_dir, File.basename(path))
+        File.rename(path, backup)
+        undo << [backup, path]
       end
       etag_of(listed)
     rescue StandardError
       preserve_stage = true
-      published.reverse_each { |path| File.unlink(path) }
-      moved.reverse_each { |backup, path| File.rename(backup, path) }
+      undo.reverse_each do |backup, path|
+        backup ? File.rename(backup, path) : File.unlink(path)
+      end
       preserve_stage = false
       raise
     ensure

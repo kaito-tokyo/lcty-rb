@@ -12,7 +12,8 @@ Feature: LCTYSP-3014 Tag files
   Get-all reads every tag file and parses it into JSON, in the order of data-order (the files without one last, ties
   by file name), with one ETag for the whole set. Replace-all takes the complete set and needs If-Match with the current
   ETag. It prepares all replacement files with data-order from their place in the set and keeps the original files
-  until publication and removal of omitted files succeed. If an operation raises during publication, it restores the
+  until publication and removal of omitted files succeed. Each existing destination stays visible until its replacement
+  is published by an atomic rename. If an operation raises during publication, it restores the
   originals under the same lock. Add-memory appends one item to
   one file. Every operation takes flock on t.lock. Names are never normalized or rewritten. A tag file without <lcty-t>
   is listed as invalid, named after its file name; replace-all keeps it as it is when it is sent back as invalid, and
@@ -169,6 +170,11 @@ Feature: LCTYSP-3014 Tag files
     Then get-all gives another ETag
     When a tag file is added by hand
     Then get-all gives another ETag again
+
+  Scenario: A tag remains visible if the process stops before its replacement is published
+    Given an original tag file and its ETag
+    When the process exits after backing up the tag and before publishing its replacement
+    Then the original file is still visible with the same ETag and there is a complete backup
 
   Scenario Outline: Replace-all preserves the original set after a failure (<phase>)
     Given two original tag files and their ETag
