@@ -100,16 +100,21 @@ User:          presses "Propose memory" in a conversation (never automatic)
 UI → llm:      the current conversation (instructions + whole history) plus one temporary user message:
                  "From this conversation, propose what should be added to the memory of these tags, following the
                   system prompt's policy. Tags and current memory: … (do not propose duplicates)"
-               response_format (JSON Schema) fixes the reply to {proposals: [{tag, text}]}
+               text.format (JSON Schema) constrains the reply to {proposals: [{tag, text}]}
 llm → UI:      the proposals
 UI:            shows each proposal with accept / edit and accept / discard
 UI → storage:  t.memory.add of /v1/rpc for each accepted one
 ```
 
 - **The temporary message is never saved** and does not enter the history.
-- **It is sent as a continuation, so the cache applies.** The prefix (instructions and the whole history) equals the
-  previous state, so only the temporary message is computed. Continuing the conversation afterwards is also cheap, since
-  llama-server keeps a checkpoint before the last user message ([LCTYSP-0002](LCTYSP-0002_llm-backend.md)).
+- **It is sent as a continuation for cache reuse.** It uses the same instructions and history as a regular reply, then
+  appends the temporary message. The JSON Schema is an output constraint outside those messages. The chat template and
+  llama-server's available checkpoints determine how much of the prefix can be reused
+  ([LCTYSP-0002](LCTYSP-0002_llm-backend.md)).
+- Gemma 4 can use the entire generation limit on reasoning before emitting any JSON. The proposal request sets
+  llama-server's `reasoning_budget_tokens` to 256 so the reasoning sampler can end thinking and start the constrained
+  answer within the generation budget. The chat template keeps the server's thinking setting. If generation still
+  ends incomplete, the UI reports that the proposal did not finish.
 - The targets are the conversation's current tags (including labels added after the start).
 - Proposals only add items. Rewriting or removing existing items is not proposed; the user tidies memory in the tag
   editor.

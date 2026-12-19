@@ -379,31 +379,37 @@ scenario(
 			},
 		);
 		await step(
-			'And its response_format is the JSON schema "memory_proposals" with the tags "Ruby" and "Go"',
+			'And its text.format is the JSON schema "memory_proposals" with the tags "Ruby" and "Go"',
 			() => {
-				expect(server.llm[0].body.response_format).toEqual({
+				expect(server.llm[0].body.text.format).toEqual({
 					type: "json_schema",
-					json_schema: {
-						name: "memory_proposals",
-						schema: {
-							type: "object",
-							properties: {
-								proposals: {
-									type: "array",
-									items: {
-										type: "object",
-										properties: {
-											tag: { type: "string", enum: ["Ruby", "Go"] },
-											text: { type: "string" },
-										},
-										required: ["tag", "text"],
+					name: "memory_proposals",
+					schema: {
+						type: "object",
+						properties: {
+							proposals: {
+								type: "array",
+								items: {
+									type: "object",
+									properties: {
+										tag: { type: "string", enum: ["Ruby", "Go"] },
+										text: { type: "string" },
 									},
+									required: ["tag", "text"],
 								},
 							},
-							required: ["proposals"],
 						},
+						required: ["proposals"],
 					},
 				});
+			},
+		);
+		await step(
+			"And it limits reasoning to 256 tokens without changing the thinking template",
+			() => {
+				const { body } = server.llm[0];
+				expect(body.reasoning_budget_tokens).toBe(256);
+				expect(body.chat_template_kwargs).toBeUndefined();
 			},
 		);
 		await step(
@@ -571,6 +577,18 @@ for (const { answer, message, fulfill } of [
 		answer: "replies with proposals that is a text",
 		message: "Could not read the proposal as JSON",
 		fulfill: replyWith('{"proposals":"ruby: x"}'),
+	},
+	{
+		answer: "runs out of output tokens during reasoning",
+		message: "Memory proposal generation did not finish",
+		fulfill: () =>
+			new Response(
+				sse([
+					{ type: "response.reasoning_text.delta", delta: "Thinking…" },
+					{ type: "response.incomplete", response: {} },
+				]),
+				{ headers: { "Content-Type": "text/event-stream" } },
+			),
 	},
 	{
 		answer: 'sends the error event "overloaded"',

@@ -32,7 +32,7 @@ export interface StreamOptions {
 	backend: Backend;
 	instructions?: string;
 	input: unknown[];
-	/** Parameters added for this one request only (e.g. response_format for memory proposals). */
+	/** Parameters added for this one request only (e.g. text.format for memory proposals). */
 	extraBody?: Record<string, unknown>;
 	signal?: AbortSignal;
 }

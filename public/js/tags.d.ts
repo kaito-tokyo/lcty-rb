@@ -88,14 +88,16 @@ export function initTagsDialog(
 
 /**
  * Memory proposals (LCTYSP-0009). As a continuation of the current conversation, appends one temporary user message
- * asking for proposals (not saved to the conversation). The prefix is identical to the previous state, so the cache
- * applies. The conversation's tags are references; the model sees and answers with the display names of the defined
- * ones (constrained by a JSON schema), and each proposal carries the file of its tag. An invalid tag (a file without
- * <lcty-t>) takes no memory, so it is left out like an undefined one.
+ * asking for proposals (not saved to the conversation). It uses the usual instructions and history for cache reuse
+ * and sets the output constraint through the Responses API's text.format. The proposal request gives llama-server
+ * a 256-token reasoning budget so reasoning can end before it uses the generation limit. This is a sampling setting
+ * and leaves the chat template's thinking setting intact. The conversation's tags are references;
+ * the model sees and answers with the display names of the defined ones, and each proposal carries the file of its tag.
+ * An invalid tag (a file without <lcty-t>) takes no memory, so it is left out like an undefined one.
  *
- * Rejects when the conversation has no defined tags, when the stream reports an error, and when the reply is not a
- * JSON object whose proposals, when present, is a list; entries that are not proposals for one of the tags with a
- * non-blank text are skipped. Resolves to {proposals: [{tag, file, text}], tags: [{name, file}], timings}.
+ * Rejects when the conversation has no defined tags, the stream reports an error or incomplete response, or the reply
+ * is not a JSON object whose proposals, when present, is a list. Entries for unknown tags or without non-blank text
+ * are skipped. Resolves to {proposals: [{tag, file, text}], tags: [{name, file}], timings}.
  */
 export function proposeMemory(options: {
 	conv: { tags: string[]; meta: Record<string, unknown>; messages: unknown[] };

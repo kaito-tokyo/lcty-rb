@@ -36,7 +36,7 @@ stream({ backend, instructions, input, extraBody, signal });
 //   { type: "error",     message }
 ```
 
-- `extraBody` adds parameters to one request only (for example `response_format` for memory proposals,
+- `extraBody` adds parameters to one request only (for example `text.format` for memory proposals,
   [LCTYSP-0009](LCTYSP-0009_tags-and-memory.md)).
 - Stopping is `AbortController`.
 
@@ -68,8 +68,8 @@ These rules keep the prefix identical from one request to the next:
    thinks is llama-server's (its defaults and chat template; with the bundled setup Gemma 4 thinks). The chat template
    embeds it near the start, so switching it mid-way would recompute everything (measured); leaving it to the server
    keeps it the same for every request.
-5. **Sampling settings (temperature etc.) are not handled by the UI.** They are left out of requests and use
-   llama-server's defaults (the model's recommended values).
+5. **Regular replies use llama-server's sampling defaults.** A memory proposal sets a reasoning budget for its
+   constrained answer ([LCTYSP-0009](LCTYSP-0009_tags-and-memory.md)).
 6. **History is never truncated silently.** Dropping old messages changes the prefix. The context is 262k tokens; any
    reduction has to be an explicit operation.
 7. **Known limitation: the previous reply is recomputed every turn.** Gemma 4's template inserts a thinking block (an
