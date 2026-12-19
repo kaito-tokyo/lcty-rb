@@ -18,6 +18,7 @@
 
 require 'sqlite3'
 require 'digest'
+require 'set'
 
 module Chatty
   class SearchIndex
@@ -35,6 +36,7 @@ module Chatty
       @db = SQLite3::Database.new(path)
       @mutex = Mutex.new
       @listeners = []
+      @round_collisions = Set.new
       setup
     end
 
@@ -69,14 +71,18 @@ module Chatty
     def sync(conv_id, messages, tags = [])
       want = self.class.rounds_for(conv_id, messages)
       @mutex.synchronize do
+        ids = Set.new
+        collision = false
         have = @db.execute('SELECT msg_id, rev FROM chunks WHERE conv_id = ? AND part = 0', [conv_id]).to_h
         changed = false
         @db.transaction do
           want.each do |r|
+            collision = true unless ids.add?(r['msg_id'])
             old = have.delete(r['msg_id'])
             next if old == r['rev']
             owner = old ? nil : @db.get_first_value('SELECT conv_id FROM chunks WHERE msg_id = ? AND part = 0', [r['msg_id']])
             if owner && owner != conv_id
+              collision = true
               # A message with the same id exists in another conversation (e.g. a copied file). Keep the one registered first
               warn "skip message #{r['msg_id']} of #{conv_id}: already indexed for #{owner}"
               next
@@ -90,7 +96,32 @@ module Chatty
           @db.execute('DELETE FROM conv_tags WHERE conv_id = ?', [conv_id])
           tags.each { |t| @db.execute('INSERT OR IGNORE INTO conv_tags (conv_id, tag) VALUES (?, ?)', [conv_id, t]) }
         end
+        collision ? @round_collisions.add(conv_id) : @round_collisions.delete(conv_id)
         @listeners.each(&:call) if changed
+      end
+    end
+
+    # Update the round completed or removed at the end of the file. A collision requires a full sync to preserve
+    # ownership and to find any earlier occurrences of the same id.
+    def update_tail_round(conv_id, user, reply)
+      @mutex.synchronize do
+        return false if @round_collisions.include?(conv_id)
+        return true unless user
+
+        id = user.fetch('id')
+        owner = @db.get_first_value('SELECT conv_id FROM chunks WHERE msg_id = ? AND part = 0', [id])
+        return false if owner && (reply || owner != conv_id)
+        return true unless reply || owner
+
+        @db.transaction do
+          if reply
+            insert_round(self.class.rounds_for(conv_id, [user, reply]).fetch(0))
+          else
+            delete_round(id)
+          end
+        end
+        @listeners.each(&:call)
+        true
       end
     end
 
@@ -112,6 +143,7 @@ module Chatty
       @mutex.synchronize do
         had_rounds = !@db.get_first_value('SELECT 1 FROM chunks WHERE conv_id = ? LIMIT 1', [conv_id]).nil?
         @db.transaction { delete_conversation(conv_id) }
+        @round_collisions.delete(conv_id)
         @listeners.each(&:call) if had_rounds
       end
     end

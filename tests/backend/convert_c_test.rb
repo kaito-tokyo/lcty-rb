@@ -10,6 +10,7 @@
 # directory of the other tests is never converted.
 
 require_relative 'helper'
+require 'minitest/mock'
 require 'stringio'
 require 'base64'
 require 'digest'
@@ -180,7 +181,7 @@ class ConvertCTest < Lcty::Scenarios
     end
   end
 
-  scenario 'A copy in c-former/ already stops the conversion of the file' do
+  scenario 'A different copy in c-former/ stops the conversion of the file' do
     background
     text = result = out = nil
     step('Given a file in the format of LCTYSP-0003 and a file of the same name in c-former/') do
@@ -194,6 +195,30 @@ class ConvertCTest < Lcty::Scenarios
       assert_match(%r{could not convert conv-g\.html: .*c-former/conv-g\.html exists already}, out)
       assert_equal text, read('conv-g')
       assert_equal 'earlier', File.read(File.join(@former_dir, 'conv-g.html'))
+    end
+  end
+
+  scenario 'Conversion can resume after the replacement fails' do
+    background
+    text = result = nil
+    step('Given a legacy reply with statistics and an id that needs replacement') do
+      text = old_file('conv-retry', [reply('answer', 'id' => 'old-reply', 'usage' => { 'output_tokens' => 3 })])
+    end
+    step('When the replacement fails after the backup and statistics have been written') do
+      File.stub(:rename, ->(*_args) { raise Errno::EIO }) { result, = run_convert }
+    end
+    step('Then the original file and its complete backup remain and the statistics are present') do
+      assert_equal ['conv-retry.html'], result[:failed]
+      assert_equal text, read('conv-retry')
+      assert_equal text.b, File.binread(File.join(@former_dir, 'conv-retry.html'))
+      assert_equal 1, @c_store.stats_of('conv-retry').size
+      assert_empty Dir.glob(File.join(@conv_dir, '.convert-*'))
+    end
+    step('When ConvertC.run is retried') { result, = run_convert }
+    step('Then the conversation is converted and its statistics refer only to the converted reply') do
+      assert_equal ['conv-retry.html'], result[:converted]
+      id = elements('conv-retry').first['id']
+      assert_equal [[id, { 'output_tokens' => 3 }]], @c_store.stats_of('conv-retry').map { |s| s.values_at('id', 'usage') }
     end
   end
 

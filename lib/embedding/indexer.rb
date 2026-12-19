@@ -104,14 +104,20 @@ module Chatty
             @busy = true
             @pending.shift
           end
-          left = process(cid, ids.to_a)
-          @lock.synchronize { @busy = false }
-          next if left.empty?
-          left.each { |uuid| enqueue(cid, uuid) }
-          sleep 0 until @server.wait_ready(1) || @lock.synchronize { @stopping } # stop is not held up by a server down
+          process_batch(cid, ids.to_a)
         end
+      end
+
+      def process_batch(cid, ids)
+        left = process(cid, ids)
+        return if left.empty?
+
+        left.each { |uuid| enqueue(cid, uuid) }
+        sleep 0 until @lock.synchronize { @stopping } || @server.wait_ready(1)
       rescue StandardError => e
-        @log.puts "lcty-rb: embedding: the indexer stopped: #{e.class}: #{e.message}"
+        @log.puts "lcty-rb: embedding: batch for #{cid} failed: #{e.class}: #{e.message}"
+      ensure
+        @lock.synchronize { @busy = false }
       end
 
       # {UUID => content} of the user and model messages of an lcty-msg file ({} when it is gone or of another format)

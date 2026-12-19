@@ -8,16 +8,16 @@
 # files).
 #
 # For each file in the format of LCTYSP-0003, in this order:
-#   1. the tags it was created with (data-setup-tags) go to lcty_t.sqlite, unless its tags were changed since (a row
+#   1. the file as it was is copied to c-former/ (never deleted; an identical copy is reused on retry);
+#   2. the tags it was created with (data-setup-tags) go to lcty_t.sqlite, unless its tags were changed since (a row
 #      is there already);
-#   2. data-timings, data-usage and data-client of its replies go to lcty_c.sqlite (CStore);
-#   3. the file as it was is copied to c-former/ (never deleted; a copy already there stops the conversion of the file);
+#   3. data-timings, data-usage and data-client of its replies replace its stats in lcty_c.sqlite (CStore);
 #   4. the file is replaced, atomically, by its conversion, with its modification time kept.
 # Every element is checked and written by the code of /v1/rpc (Rpc::ConvStore.check and build), so a converted file is
 # one /v1/rpc could have written. A file that cannot be converted is left as it was, and the others go on.
 
 require 'fileutils'
-require 'securerandom'
+require 'tempfile'
 require 'time'
 require_relative 'config'
 require_relative 'conv_html'
@@ -92,27 +92,43 @@ module Chatty
                     %(<lcty-c id="c-#{cid}" data-created-at="#{ConvStore.esc_attr(created_at)}" />\n) +
                     lines.map { |l| "#{l}\n" }.join
 
-        setup_tags = Array(meta['tags'])
-        tags.set_conversation_tags(cid, setup_tags, created_at) if !setup_tags.empty? && tags.conversation_tags(cid).nil?
-        stats.each { |id, s| c_store.put_message_stats(id, cid, s) }
-
         FileUtils.mkdir_p(former_dir)
         former = File.join(former_dir, File.basename(path))
-        File.open(former, File::WRONLY | File::CREAT | File::EXCL) { |g| g.write(text) }
-        File.utime(File.atime(former), mtime, former)
+        backup(former, text, mtime)
 
-        tmp = "#{path}.tmp-#{Process.pid}-#{SecureRandom.hex(4)}"
-        File.open(tmp, 'w:UTF-8') do |g|
-          g.write(converted)
-          g.flush
-          g.fsync
+        staged_file(path, converted, mtime) do |tmp|
+          File.chmod(f.stat.mode & 0o777, tmp)
+          setup_tags = Array(meta['tags'])
+          tags.set_conversation_tags(cid, setup_tags, created_at) if !setup_tags.empty? && tags.conversation_tags(cid).nil?
+          c_store.replace_stats_of(cid, stats)
+          File.rename(tmp, path)
         end
-        File.utime(File.atime(tmp), mtime, tmp)
-        File.rename(tmp, path)
       end
       true
+    end
+
+    # Publish a complete backup without replacing an existing one. An identical copy is safe to reuse.
+    def backup(path, text, mtime)
+      staged_file(path, text, mtime) { |tmp| File.link(tmp, path) } unless File.exist?(path)
+      verify_backup(path, text)
     rescue Errno::EEXIST
-      raise ConvHtml::FormatError, "#{File.basename(former_dir)}/#{File.basename(path)} exists already"
+      verify_backup(path, text)
+    end
+
+    def verify_backup(path, text)
+      return if File.binread(path) == text.b
+
+      raise ConvHtml::FormatError, "#{File.basename(File.dirname(path))}/#{File.basename(path)} exists already with different contents"
+    end
+
+    def staged_file(path, text, mtime)
+      Tempfile.create('.convert-', File.dirname(path), binmode: true) do |file|
+        file.write(text)
+        file.flush
+        File.utime(File.atime(file.path), mtime, file.path)
+        file.fsync
+        yield file.path
+      end
     end
 
     # The lines of the elements and the stats of the replies ({element id => {timings, usage, client}}):

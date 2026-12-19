@@ -160,6 +160,33 @@ Feature: LCTYSP-3020 The RPC protocol
     When the model message is unappended
     Then the search index no longer finds it
 
+  Scenario: Only the changed tail round is indexed when a reply is appended or unappended
+    Given an indexed round and a tagged conversation ending in a user message and a system message
+    When a long reply is appended with full decoding and full indexing disabled
+    Then both rounds are searchable by their user ids and the conversation keeps its tag
+    When the reply is unappended with full decoding and full indexing disabled
+    Then only the earlier round remains searchable
+
+  Scenario: Removing a duplicate tail round restores the earlier round with the same id
+    Given two rounds that reuse the same user message id
+    When the second reply is removed
+    Then the first round is searchable again and the second one is gone
+
+  Scenario: Appending after an external edit resyncs earlier rounds
+    Given an indexed round whose reply is changed outside the server
+    When the next user message is appended
+    Then search sees the edited reply instead of the old one
+
+  Scenario: An index failure after an append or unappend preserves the change and is repaired on a read
+    Given a page following a conversation with a user message
+    When the page appends a reply while writing the cached count fails
+    Then the reply is saved and the page receives its append and count
+    When the index is available and the counts are read
+    Then the cached count and keyword results are repaired
+    When the page unappends the reply while updating the keyword index fails
+    Then the reply is removed and the page receives its unappend and count
+    And reading the counts again removes the stale keyword result
+
   # ---- What was measured of a reply ----
 
   Scenario: c.stats.put records what was measured of a reply and c.stats.list returns it

@@ -9,6 +9,7 @@
 # The server, "a page" and the helpers are those of rpc_support.rb.
 
 require_relative 'rpc_support'
+require 'minitest/mock'
 
 class RpcTest < Lcty::Scenarios
   include RpcSupport
@@ -305,6 +306,140 @@ class RpcTest < Lcty::Scenarios
     step('Then the search index finds the round by a word of the reply') { assert_equal [cid], hits.() }
     step('When the model message is unappended') { unappend(cid, m['id']) }
     step('Then the search index no longer finds it') { assert_equal [], hits.() }
+  end
+
+  scenario 'Only the changed tail round is indexed when a reply is appended or unappended' do
+    cid = first = last = system = reply = nil
+    hits = ->(word) { Rpc.index.keyword_search(word, allowed: [cid]).map { |hit| hit['id'] } }
+    full_syncs = []
+    unexpected = ->(*args) { full_syncs << args; raise 'unexpected full decode or sync' }
+    step('Given an indexed round and a tagged conversation ending in a user message and a system message') do
+      cid = create
+      first = user_attrs('first round')
+      answer = model_attrs('woodpecker')
+      last = user_attrs('second round')
+      system = sys_attrs
+      append(cid, nil, first)
+      append(cid, first['id'], answer)
+      append(cid, answer['id'], last)
+      append(cid, last['id'], system)
+      rpc('c.update.tags', 'cid' => cid, 'tags' => ['birds'])
+    end
+    step('When a long reply is appended with full decoding and full indexing disabled') do
+      reply = model_attrs(('x' * 6100) + ' loonbird')
+      Chatty::ConvHtml.stub(:decode, unexpected) do
+        Rpc.index.stub(:sync, unexpected) do
+          assert append(cid, system['id'], reply).fetch('result')
+        end
+      end
+      assert_empty full_syncs
+    end
+    step('Then both rounds are searchable by their user ids and the conversation keeps its tag') do
+      assert_equal [first['id'].delete_prefix('msg-u-')], hits.('woodpecker')
+      assert_equal [last['id'].delete_prefix('msg-u-')], hits.('loonbird')
+      assert_equal [cid], Rpc.index.convs_with_tags(['birds'])
+    end
+    step('When the reply is unappended with full decoding and full indexing disabled') do
+      Chatty::ConvHtml.stub(:decode, unexpected) do
+        Rpc.index.stub(:sync, unexpected) do
+          assert unappend(cid, reply['id']).fetch('result')
+        end
+      end
+      assert_empty full_syncs
+    end
+    step('Then only the earlier round remains searchable') do
+      assert_empty hits.('loonbird')
+      assert_equal [first['id'].delete_prefix('msg-u-')], hits.('woodpecker')
+    end
+  end
+
+  scenario 'Removing a duplicate tail round restores the earlier round with the same id' do
+    cid = reply = nil
+    hits = ->(word) { Rpc.index.keyword_search(word, allowed: [cid]).map { |hit| hit['conv_id'] } }
+    step('Given two rounds that reuse the same user message id') do
+      cid = create
+      user = user_attrs
+      first = model_attrs('woodpecker')
+      reply = model_attrs('loonbird')
+      append(cid, nil, user)
+      append(cid, user['id'], first)
+      append(cid, first['id'], user)
+      append(cid, user['id'], reply)
+    end
+    step('When the second reply is removed') { assert unappend(cid, reply['id']).fetch('result') }
+    step('Then the first round is searchable again and the second one is gone') do
+      assert_equal [cid], hits.('woodpecker')
+      assert_empty hits.('loonbird')
+    end
+  end
+
+  scenario 'Appending after an external edit resyncs earlier rounds' do
+    cid = last = nil
+    step('Given an indexed round whose reply is changed outside the server') do
+      cid = create
+      user = user_attrs
+      last = model_attrs('woodpecker')
+      append(cid, nil, user)
+      append(cid, user['id'], last)
+      path = Rpc::ConvStore.path(cid)
+      File.write(path, File.read(path).gsub('woodpecker', 'loonbird'))
+    end
+    step('When the next user message is appended') do
+      assert append(cid, last['id'], user_attrs).fetch('result')
+    end
+    step('Then search sees the edited reply instead of the old one') do
+      assert_equal [cid], Rpc.index.keyword_search('loonbird', allowed: [cid]).map { |hit| hit['conv_id'] }
+      assert_empty Rpc.index.keyword_search('woodpecker', allowed: [cid])
+    end
+  end
+
+  scenario 'An index failure after an append or unappend preserves the change and is repaired on a read' do
+    pg = cid = u = m = nil
+    unavailable = ->(*_args) { raise SQLite3::BusyException, 'temporarily unavailable' }
+    hits = -> { Rpc.index.keyword_search('rarekingfisher').map { |h| h['conv_id'] } }
+    count_row = -> { rpc('c.recordcount.list').fetch('result').fetch('items').find { |row| row['cid'] == cid } }
+    step('Given a page following a conversation with a user message') do
+      cid = create
+      u = user_attrs
+      m = model_attrs('rarekingfisher')
+      append(cid, nil, u)
+      pg = page
+      pg.initialize_session
+      pg.call('c.subscribe', 'cid' => cid, 'last' => u['id'])
+    end
+    step('When the page appends a reply while writing the cached count fails') do
+      Rpc.index.stub(:put_record_count, unavailable) do
+        assert_equal m, append(cid, u['id'], m, via: pg).fetch('result').fetch('attrs')
+        assert_equal 2, count_row.().fetch('count')
+      end
+    end
+    step('Then the reply is saved and the page receives its append and count') do
+      assert_includes file_lines(cid).last, m['id']
+      assert_equal m['id'], pg.records('c_html', 'append').last.dig('row', 'attrs', 'id')
+      assert_equal 2, pg.records('c_recordcount', 'put').last.dig('row', 'count')
+      assert_equal 1, Rpc.index.record_count(cid)
+      assert_empty hits.()
+    end
+    step('When the index is available and the counts are read') { assert_equal 2, count_row.().fetch('count') }
+    step('Then the cached count and keyword results are repaired') do
+      assert_equal 2, Rpc.index.record_count(cid)
+      assert_equal [cid], hits.()
+    end
+    step('When the page unappends the reply while updating the keyword index fails') do
+      Rpc.index.stub(:update_tail_round, unavailable) do
+        assert unappend(cid, m['id'], via: pg).fetch('result').fetch('version')
+      end
+    end
+    step('Then the reply is removed and the page receives its unappend and count') do
+      assert_includes file_lines(cid).last, u['id']
+      assert_equal m['id'], pg.records('c_html', 'unappend').last.dig('row', 'id')
+      assert_equal 1, pg.records('c_recordcount', 'put').last.dig('row', 'count')
+      assert_equal [cid], hits.()
+    end
+    step('And reading the counts again removes the stale keyword result') do
+      assert_equal 1, count_row.().fetch('count')
+      assert_empty hits.()
+    end
   end
 
   # ---- What was measured of a reply ----

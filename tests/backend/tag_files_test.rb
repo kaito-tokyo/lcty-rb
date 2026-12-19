@@ -8,6 +8,7 @@
 # side by side. Every test has its own tag directory and lock file in a temporary directory.
 
 require_relative 'helper'
+require 'minitest/mock'
 require 'time'
 require 'stringio'
 require 'tag_files'
@@ -454,6 +455,39 @@ class TagFilesTest < Lcty::Scenarios
       write('z.html', read('a.html'))
     end
     step('Then get-all gives another ETag again') { refute_equal old, etag }
+  end
+
+  %w[preparing publishing].each do |phase|
+    scenario "Replace-all preserves the original set after a failure (#{phase})" do
+      before = old_etag = replacements = nil
+      step('Given two original tag files and their ETag') do
+        with_tags(tag('a.html'), tag('b.html'))
+        before = snapshot
+        old_etag = etag
+        replacements = [tag('a.html', 'updated'), tag('c.html')]
+      end
+      step("When replace-all fails while #{phase} the second replacement") do
+        rename = File.method(:rename)
+        fail_rename = lambda do |from, to|
+          target = phase == 'preparing' ? to : from
+          raise Errno::EIO if File.basename(target) == 'new-1'
+
+          rename.call(from, to)
+        end
+        File.stub(:rename, fail_rename) do
+          assert_raises(Errno::EIO) { @files.replace_all({ 'tags' => replacements }, old_etag) }
+        end
+      end
+      step('Then the original files and ETag are restored') do
+        assert_equal before, snapshot
+        assert_equal old_etag, etag
+        assert_empty Dir.glob(File.join(dir, '.replace-*'))
+      end
+      step('And the same replacement can be retried with that ETag') do
+        assert_equal @files.replace_all({ 'tags' => replacements }, old_etag), etag
+        assert_equal replacements.each_with_index.map { |t, i| t.merge('order' => (i + 1) * 10) }, tags
+      end
+    end
   end
 
   {

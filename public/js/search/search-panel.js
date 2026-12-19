@@ -116,9 +116,10 @@ export function createSearchPanel({
 	}
 
 	async function run() {
+		clearTimeout(timer);
+		const mySeq = ++seq;
 		const q = state.query.trim();
 		if (!q) {
-			seq++; // a search still in flight is for a query that is gone: its result is dropped
 			status.textContent = "";
 			// Before the first sync the copy is empty: wait for it instead of saying there are no conversations
 			const empty =
@@ -127,7 +128,6 @@ export function createSearchPanel({
 					: tr("noConversations", "No conversations yet");
 			return show(state.all, empty);
 		}
-		const mySeq = ++seq;
 		const terms = q.split(/\s+/);
 		// tag:C# and tag:c~23 are one tag: conversations refer to tags by the file-name part (LCTYSP-0009)
 		const tags = terms
@@ -161,7 +161,7 @@ export function createSearchPanel({
 					return { hits: [], convOf: new Map() };
 				}),
 			]);
-			if (mySeq !== seq) return; // Drop the result if a newer search has started
+			if (mySeq !== seq) return;
 			// RRF: add 1/(k + rank) per round
 			const hits = new Map();
 			const hit = (id) =>
@@ -214,6 +214,7 @@ export function createSearchPanel({
 
 	box.addEventListener("input", () => {
 		state.query = box.value;
+		seq++;
 		clearTimeout(timer);
 		timer = setTimeout(run, 250);
 	});

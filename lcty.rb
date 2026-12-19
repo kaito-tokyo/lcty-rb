@@ -94,7 +94,8 @@ module Lcty
 
   # Mount every servlet of the site on server, under base (the base URL)
   def self.mount_all(server, base = base_url)
-    server.mount "#{base}v1", Chatty::V1::Servlet
+    repair_index = -> { Rpc::HUB.read { Rpc::ConvStore.repair_pending_index } }
+    server.mount "#{base}v1", Chatty::V1::Servlet, repair_index
     server.mount "#{base}v1/rpc", Rpc::Servlet # prototype (JSON-RPC 2.0 over WebSocket or POST)
     server.mount "#{base}c", Servlets::C, Chatty::CONV_DIR
     server.mount "#{base}t", Servlets::T, Chatty::TAG_DIR

@@ -8,8 +8,8 @@
 # written: appending to it and removing from it are refused (FORMER); its title slot is still overwritten.
 #
 # A file changes only at its end, one line at a time: append one element after a named id, or remove the last element.
-# Both look only at the last line. Every line from line 5 on is one element. Every write also brings the search index
-# up to date with the file (LCTYSP-0007), as the HTTP API does for the files it writes.
+# Both look only at the last line. Every line from line 5 on is one element. The search index (LCTYSP-0007) is
+# derived from the file, and can be repaired separately when a file write succeeds but its index update fails.
 
 require 'base64'
 require 'digest'
@@ -63,6 +63,9 @@ module Lcty
 
       DIR = File.expand_path(ENV['LCTY_RPC_DIR'].to_s.empty? ? Chatty::CONV_DIR : ENV['LCTY_RPC_DIR'])
       HEAD_LINES = 4
+      # Access under the RPC hub lock. A nil count represents a deleted file.
+      PENDING_INDEX_COUNTS = {}
+      INDEXED_FILES = {}
 
       UUID = '[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
       ROLE_PREFIX = { 'system' => 'sys-', 'memory' => 'mem-', 'user' => 'msg-u-', 'model' => 'msg-m-' }.freeze
@@ -109,8 +112,11 @@ module Lcty
         FileUtils.mkdir_p(DIR)
         File.open(path(cid), File::WRONLY | File::CREAT | File::EXCL) do |f|
           f.write(head)
+        end
+        maintain_index(cid, 0) do
           Rpc.index.put_record_count(cid, 0)
           Rpc.index.sync(cid, [], tags_of(cid))
+          INDEXED_FILES[cid] = file_stamp(File.stat(path(cid)))
         end
         nil
       rescue Errno::EEXIST
@@ -128,10 +134,15 @@ module Lcty
           last = last_element(f)
           raise Error.new(CONFLICT, 'the last element is not the one named', 'last' => last && last[:id]) if last&.dig(:id) != after
           raise Error.new(LOCKED, 'the conversation is locked by an lcty-cmd', 'last' => last[:id]) if last && last[:tag] == 'lcty-cmd'
+          indexed = indexed_file?(f, cid)
+          reply = if tag == 'lcty-msg' && attrs['data-role'] == 'model'
+                    { 'role' => 'assistant', 'content' => text_of(attrs), 'at' => attrs['data-at'] }
+                  end
+          previous_end = f.size if reply
           f.seek(0, IO::SEEK_END)
           f.write(line + "\n")
           f.flush
-          written(f, cid, tag == 'lcty-msg' && %w[user model].include?(attrs['data-role']))
+          written(f, cid, indexed, previous_end, reply)
         end
         [attrs, count]
       end
@@ -143,9 +154,11 @@ module Lcty
           refuse_former!(f, cid)
           last = last_element(f)
           raise Error.new(CONFLICT, 'the last element is not the one named', 'last' => last && last[:id]) if last.nil? || last[:id] != id
+          indexed = indexed_file?(f, cid)
+          previous_end = last[:offset] if last[:tag] == 'lcty-msg' && id.start_with?('msg-m-')
           f.truncate(last[:offset])
           f.flush
-          written(f, cid, last[:tag] == 'lcty-msg' && last[:id].start_with?('msg-u-', 'msg-m-'))
+          written(f, cid, indexed, previous_end)
         end
       end
 
@@ -159,18 +172,77 @@ module Lcty
                         'cid' => cid)
       end
 
-      # After a write, while the file is still locked: its number of elements, cached, and, when a user or model message
-      # was appended or removed (message), the search index brought up to date with its messages (the rounds of user
-      # and model, LCTYSP-0007). The other elements change no round, so the file is not parsed for them. Returns the
-      # number.
-      def written(f, cid, message)
-        count = record_count(f, cid)
-        return count unless message
+      # Count the committed elements and update the derived index while the file is still locked.
+      def written(f, cid, indexed, previous_end, reply = nil)
+        count = record_count(f)
+        maintain_index(cid, count) do
+          Rpc.index.put_record_count(cid, count)
+          updated = indexed && Rpc.index.update_tail_round(cid, previous_end && preceding_user(f, previous_end), reply)
+          sync_rounds(f, cid) unless updated
+          INDEXED_FILES[cid] = file_stamp(f.stat)
+        end
+        count
+      end
+
+      # Only trust a delta if the file still matches what was previously indexed.
+      def indexed_file?(f, cid)
+        !PENDING_INDEX_COUNTS.key?(cid) && INDEXED_FILES[cid] == file_stamp(f.stat)
+      end
+
+      def file_stamp(stat)
+        [stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime]
+      end
+
+      # A round ignores system messages, memories, thinking records and commands between its two messages.
+      def preceding_user(f, offset)
+        while (previous = last_element(f, offset))
+          if previous[:tag] == 'lcty-msg'
+            return nil if previous[:id].start_with?('msg-m-')
+            if previous[:id].start_with?('msg-u-')
+              node = Nokogiri::XML::DocumentFragment.parse(previous[:line]).at_xpath('lcty-msg')
+              return Chatty::ConvHtml.from_element(node)
+            end
+          end
+          offset = previous[:offset]
+        end
+        nil
+      end
+
+      def sync_rounds(f, cid)
         f.rewind
         text = f.read.force_encoding(Encoding::UTF_8)
         messages = Chatty::ConvHtml.decode(text, "#{cid}.html").map(&:first).select { |o| o['type'] == 'message' }
         Rpc.index.sync(cid, messages, tags_of(cid))
-        count
+      end
+
+      # A failure in derived data must not hide the committed change or suppress its notification.
+      def maintain_index(cid, count)
+        yield
+        PENDING_INDEX_COUNTS.delete(cid)
+      rescue StandardError => e
+        warn "lcty-rb: deferred index update for #{cid}: #{e.class}: #{e.message}" unless PENDING_INDEX_COUNTS.key?(cid)
+        PENDING_INDEX_COUNTS[cid] = count
+      end
+
+      # Retry from the current file when a count or search is read, even if there have been no further writes.
+      def repair_pending_index
+        PENDING_INDEX_COUNTS.keys.each do |cid|
+          maintain_index(cid, PENDING_INDEX_COUNTS.fetch(cid)) do
+            repair_index(cid)
+          end
+        end
+      end
+
+      def repair_index(cid)
+        File.open(path(cid), 'r') do |f|
+          f.flock(File::LOCK_SH)
+          Rpc.index.put_record_count(cid, record_count(f))
+          sync_rounds(f, cid)
+          INDEXED_FILES[cid] = file_stamp(f.stat)
+        end
+      rescue Errno::ENOENT
+        Rpc.index.remove(cid)
+        INDEXED_FILES.delete(cid)
       end
 
       # Replace the tags of a conversation of either format with tags (unique tag references, in order) in
@@ -205,7 +277,8 @@ module Lcty
           raise unless e.code == NOT_FOUND
           return nil
         end
-        Rpc.index.remove(cid)
+        maintain_index(cid, nil) { Rpc.index.remove(cid) }
+        INDEXED_FILES.delete(cid)
         Rpc.c_store&.delete_stats_of(cid)
         gone
       end
@@ -236,10 +309,8 @@ module Lcty
       end
 
       # The number of elements of an open file, every one but lcty-c (LCTYSP-0014): each element is one line and line 4
-      # is the last of the head, so it is the number of lines less 4. Only lines are counted; nothing is parsed. The
-      # count of a file just written is cached in c_recordcount of _index.sqlite before the file is unlocked, so the
-      # cache never holds the count of a file being written.
-      def record_count(f, cid = nil)
+      # is the last of the head, so it is the number of lines less 4. Only lines are counted; nothing is parsed.
+      def record_count(f)
         f.rewind
         n = 0
         last = nil
@@ -250,22 +321,22 @@ module Lcty
           last = chunk
         end
         n += 1 if last && !last.end_with?("\n")
-        n -= HEAD_LINES
-        Rpc.index.put_record_count(cid, n) if cid
-        n
+        n - HEAD_LINES
       end
 
       # The cached number of elements of a conversation, or nil (unknown) when the cache has none. Never read from the
       # file.
       def cached_record_count(cid)
         path(cid) # checks the id
-        Rpc.index.record_count(cid)
+        PENDING_INDEX_COUNTS.fetch(cid) { Rpc.index.record_count(cid) }
       end
 
       # Every cached count, as rows of c_recordcount in the browser: [{cid, count}], ordered by cid. A conversation the
       # cache has no count for is not among them (its count is unknown).
       def list_record_counts
-        Rpc.index.record_counts.map { |cid, count| { 'cid' => cid, 'count' => count } }
+        repair_pending_index
+        counts = Rpc.index.record_counts.merge(PENDING_INDEX_COUNTS)
+        counts.compact.sort.map { |cid, count| { 'cid' => cid, 'count' => count } }
       end
 
       # At startup: fill the cache with the count of every conversation, replacing what it held. The names come from the
@@ -273,10 +344,17 @@ module Lcty
       # sqlite3 gem binds a binary string as a BLOB, which never equals the TEXT of a cid, so they are made UTF-8 (an id
       # is ASCII).
       def fill_record_counts
-        counts = Dir.glob(File.join(DIR, '*.html')).map { |f| File.basename(f, '.html').dup.force_encoding(Encoding::UTF_8) }
-                    .select { |cid| Chatty::ID_RE.match?(cid) }
-                    .map { |cid| [cid, File.open(path(cid), 'r') { |f| f.flock(File::LOCK_SH); record_count(f) }] }
-        Rpc.index.replace_record_counts(counts.to_h)
+        counts = Dir.glob(File.join(DIR, '*.html')).each_with_object({}) do |filename, rows|
+          cid = File.basename(filename, '.html').dup.force_encoding(Encoding::UTF_8)
+          next unless Chatty::ID_RE.match?(cid)
+
+          File.open(path(cid), 'r') do |f|
+            f.flock(File::LOCK_SH)
+            INDEXED_FILES[cid] = file_stamp(f.stat)
+            rows[cid] = record_count(f)
+          end
+        end
+        Rpc.index.replace_record_counts(counts)
       end
 
       # What the list of conversations shows of one, the row of c_meta in the browser (LCTYSP-0014): {cid, lang, title,
@@ -315,6 +393,7 @@ module Lcty
       def update_title(cid, title)
         raise Error.new(INVALID, 'title must be a string') unless title.is_a?(String)
         locked(cid) do |f|
+          indexed = indexed_file?(f, cid)
           f.rewind
           offset = f.gets.bytesize + f.gets.bytesize # lines 1 and 2
           line = f.gets.to_s.chomp
@@ -324,6 +403,7 @@ module Lcty
           f.seek(offset + start)
           f.write(slot)
           f.flush
+          INDEXED_FILES[cid] = file_stamp(f.stat) if indexed
           Chatty::ConvHtml.slot_title(line.b.byteslice(0, start) + slot + line.b.byteslice(start + size..).to_s)
         end
       end
@@ -337,10 +417,9 @@ module Lcty
         raise Error.new(NOT_FOUND, 'no such conversation', 'cid' => cid)
       end
 
-      # {tag, id, offset} of the last line when it is an element (line 5 or later), else nil. Reads the file backwards
+      # {tag, id, offset, line} of the last element before size (line 5 or later), else nil. Reads the file backwards
       # from its end only as far as the last line starts.
-      def last_element(f)
-        size = f.size
+      def last_element(f, size = f.size)
         return nil if size.zero?
         pos = size - 1 # the final newline
         start = nil
@@ -363,7 +442,7 @@ module Lcty
         line = f.read(size - start).force_encoding(Encoding::UTF_8)
         m = LAST_LINE_RE.match(line)
         return nil unless m && m[1] != 'lcty-c' # line 4 (or an unreadable line): no element yet
-        { tag: m[1], id: m[2], offset: start }
+        { tag: m[1], id: m[2], offset: start, line: line }
       end
 
       # Check one element; returns its attributes, with data-content-integrity computed for the placeholder

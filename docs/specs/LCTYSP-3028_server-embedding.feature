@@ -53,6 +53,12 @@ Feature: LCTYSP-3028 Embedding on the server
     When the indexer processes it
     Then no row is appended for it
 
+  Scenario: A failed embedding batch does not stop later conversations
+    Given the embedding is started and has embedded "c1"
+    And an indexer whose first conversation raises an unexpected error
+    When the failing conversation is queued before a healthy conversation
+    Then the error is logged and the healthy conversation is indexed
+
   Scenario: The JSON of the pair is revalidated by its ETag
     Given the embedding is started and has embedded "c1"
     When GET /v1/vectors.eg2_264.json is requested, and again with If-None-Match of its ETag

@@ -18,6 +18,7 @@
 require 'digest'
 require 'fileutils'
 require 'securerandom'
+require 'tmpdir'
 require 'time'
 require 'nokogiri'
 require_relative 'config'
@@ -127,22 +128,10 @@ module Chatty
         kept = kept.map { |t| kept_path!(t['file'], before) }
         written.each do |t|
           path = File.join(@dir, t['file'])
-          next unless File.exist?(path) && kept.any? { |k| File.identical?(k, path) }
+          next unless kept.any? { |k| File.identical?(k, path) }
           raise HttpError.new(400, "the tag file #{t['file'].inspect} cannot be read, so it cannot be overwritten")
         end
-        written = written.each_with_index.map do |t, i|
-          path = File.join(@dir, t['file'])
-          write_atomic(path, build(t.merge('order' => (i + 1) * ORDER_STEP)))
-          path
-        end
-        # Delete the tag files that are not in the set. A file just written may be listed under a name that is not
-        # byte-equal to the one sent (HFS+ decomposes names), so compare the files themselves, not their names.
-        before.each_key do |name|
-          path = File.join(@dir, name)
-          next if (written + kept).any? { |w| File.identical?(w, path) }
-          File.unlink(path) if File.exist?(path)
-        end
-        etag_of(listed)
+        replace_files(before.keys.map { |name| File.join(@dir, name) }, written, kept)
       end
     end
 
@@ -254,6 +243,58 @@ module Chatty
             File.unlink(File.join(@dir, old))
           end
         end
+      end
+    end
+
+    # Prepare every replacement before moving any original. Keep the originals until publishing the full set succeeds.
+    def replace_files(originals, tags, kept)
+      moved = []
+      published = []
+      preserve_stage = false
+      stage = Dir.mktmpdir('.replace-', @dir)
+      backup_dir = File.join(stage, 'old')
+      Dir.mkdir(backup_dir)
+      replacements = tags.each_with_index.map do |tag, i|
+        staged = File.join(stage, "new-#{i}")
+        write_atomic(staged, build(tag.merge('order' => (i + 1) * ORDER_STEP)))
+        [staged, File.join(@dir, tag['file'])]
+      end
+      save = lambda do |path|
+        backup = File.join(backup_dir, File.basename(path))
+        File.rename(path, backup)
+        moved << [backup, path]
+      end
+      replacements.each do |staged, path|
+        if File.exist?(path) || File.symlink?(path)
+          original = originals.find { |old| old == path } ||
+                     originals.find { |old| !File.symlink?(old) && File.identical?(old, path) }
+          unless original && published.none? { |other| File.identical?(other, path) }
+            raise HttpError.new(400, "the tag file #{File.basename(path).inspect} cannot be overwritten")
+          end
+          save.call(original)
+          originals.delete(original)
+        end
+        File.rename(staged, path)
+        published << path
+      end
+      retained = published + kept
+      originals.each do |path|
+        next if retained.any? { |other| File.identical?(other, path) }
+
+        save.call(path) if File.exist?(path)
+      end
+      etag_of(listed)
+    rescue StandardError
+      preserve_stage = true
+      published.reverse_each { |path| File.unlink(path) }
+      moved.reverse_each { |backup, path| File.rename(backup, path) }
+      preserve_stage = false
+      raise
+    ensure
+      if preserve_stage
+        warn "lcty-rb: could not restore tag files; originals remain in #{stage}"
+      elsif stage
+        FileUtils.rm_rf(stage)
       end
     end
 

@@ -10,9 +10,10 @@ Feature: LCTYSP-3014 Tag files
   Chatty::TagFiles keeps the tag definitions and their memory as one HTML file per tag in t/, named
   <file-name part>.html, the source of truth. The order of the tags is inside the files, as data-order on <lcty-t>.
   Get-all reads every tag file and parses it into JSON, in the order of data-order (the files without one last, ties
-  by file name), with one ETag for the whole set. Replace-all takes the complete set, checks the file names
-  mechanically, writes each file's HTML, with data-order from its place in the set, through a temporary file and a
-  rename, and deletes the tag files left out; it needs If-Match with the current ETag. Add-memory appends one item to
+  by file name), with one ETag for the whole set. Replace-all takes the complete set and needs If-Match with the current
+  ETag. It prepares all replacement files with data-order from their place in the set and keeps the original files
+  until publication and removal of omitted files succeed. If an operation raises during publication, it restores the
+  originals under the same lock. Add-memory appends one item to
   one file. Every operation takes flock on t.lock. Names are never normalized or rewritten. A tag file without <lcty-t>
   is listed as invalid, named after its file name; replace-all keeps it as it is when it is sent back as invalid, and
   add-memory refuses it. Opening a tag directory renames the tag files of the old form NNNNN-<part>.html to
@@ -168,6 +169,17 @@ Feature: LCTYSP-3014 Tag files
     Then get-all gives another ETag
     When a tag file is added by hand
     Then get-all gives another ETag again
+
+  Scenario Outline: Replace-all preserves the original set after a failure (<phase>)
+    Given two original tag files and their ETag
+    When replace-all fails while <phase> the second replacement
+    Then the original files and ETag are restored
+    And the same replacement can be retried with that ETag
+
+    Examples:
+      | phase      |
+      | preparing  |
+      | publishing |
 
   Scenario Outline: Replace-all needs the current ETag in If-Match
     Given a new tag directory with the tag file "a.html"

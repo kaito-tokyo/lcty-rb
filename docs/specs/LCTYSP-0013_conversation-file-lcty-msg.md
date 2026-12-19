@@ -194,8 +194,10 @@ the user's data, and the pages of today show and write only the format of LCTYSP
 - **Every element is checked and written by the code of `/v1/rpc`** (`Rpc::ConvStore.check` and `build`), so a
   converted file is one `/v1/rpc` could have written. Lines 1 to 3 are kept, and line 4 loses `data-setup-tags`.
 - **Nothing is lost:**
-  - The file as it was is copied to `c-former/` before it is replaced; that copy is never deleted, and one already
-    there stops the conversion of the file.
+  - The file as it was is copied to `c-former/` before it is replaced. The backup is kept and reused when its bytes
+    match the original. A different backup stops conversion of that file.
+  - If conversion is retried, the statistics for the legacy conversation are replaced together, including any
+    rows left by the interrupted conversion.
   - The file is replaced atomically, with its modification time kept.
   - A file that cannot be converted is left as it was, and the others go on.
   - A file in this format is left as it is, so running the command again converts only the rest.

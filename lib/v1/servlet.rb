@@ -28,6 +28,11 @@ module Chatty
     end
 
     class Servlet < WEBrick::HTTPServlet::AbstractServlet
+      def initialize(server, repair_index = -> {})
+        super(server)
+        @repair_index = repair_index
+      end
+
       %w[GET POST].each do |m|
         define_method("do_#{m}") { |req, res| dispatch(req, res) }
       end
@@ -55,15 +60,17 @@ module Chatty
           # Keyword search only (semantic search and the RRF merge happen in the browser. LCTYSP-0007)
           body = parse_body(req)
           raise HttpError.new(400, 'body must be an object') unless body.is_a?(Hash)
-          tags = Array(body['tags'])
-          allowed = tags.empty? ? nil : INDEX.convs_with_tags(tags)
           limit = body.fetch('limit', nil) || 50
           raise HttpError.new(400, 'limit must be a number') unless limit.is_a?(Numeric)
           limit = [[limit.to_i, 1].max, 200].min
+          @repair_index.call
+          tags = Array(body['tags'])
+          allowed = tags.empty? ? nil : INDEX.convs_with_tags(tags)
           return json(res, 200, 'results' => INDEX.keyword_search(body['q'].to_s, limit: limit, allowed: allowed))
         when ['POST', 'snippets']
           body = parse_body(req)
           raise HttpError.new(400, 'body must be {"ids": [...]}') unless body.is_a?(Hash) && body['ids'].is_a?(Array)
+          @repair_index.call
           return json(res, 200, INDEX.snippets(body['ids'].first(200).map(&:to_s), body['q'].to_s))
         end
 
