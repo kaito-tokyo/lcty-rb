@@ -95,9 +95,9 @@ export function initTagsDialog(
  * the model sees and answers with the display names of the defined ones, and each proposal carries the file of its tag.
  * An invalid tag (a file without <lcty-t>) takes no memory, so it is left out like an undefined one.
  *
- * Rejects when the conversation has no defined tags, the stream reports an error or incomplete response, or the reply
- * is not a JSON object whose proposals, when present, is a list. Entries for unknown tags or without non-blank text
- * are skipped. Resolves to {proposals: [{tag, file, text}], tags: [{name, file}], timings}.
+ * Rejects when the conversation has no defined tags, the stream reports an error or ends without completion, or the
+ * reply is not a JSON object whose proposals, when present, is a list. Entries for unknown tags or without non-blank
+ * text are skipped. Resolves to {proposals: [{tag, file, text}], tags: [{name, file}], timings}.
  */
 export function proposeMemory(options: {
 	conv: { tags: string[]; meta: Record<string, unknown>; messages: unknown[] };

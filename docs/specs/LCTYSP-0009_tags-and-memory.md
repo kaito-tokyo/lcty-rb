@@ -114,7 +114,7 @@ UI → storage:  t.memory.add of /v1/rpc for each accepted one
 - Gemma 4 can use the entire generation limit on reasoning before emitting any JSON. The proposal request sets
   llama-server's `reasoning_budget_tokens` to 256 so the reasoning sampler can end thinking and start the constrained
   answer within the generation budget. The chat template keeps the server's thinking setting. If generation still
-  ends incomplete, the UI reports that the proposal did not finish.
+  ends incomplete or the stream closes without a completion event, the UI reports that the proposal did not finish.
 - The targets are the conversation's current tags (including labels added after the start).
 - Proposals only add items. Rewriting or removing existing items is not proposed; the user tidies memory in the tag
   editor.

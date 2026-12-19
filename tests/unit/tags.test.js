@@ -591,6 +591,18 @@ for (const { answer, message, fulfill } of [
 			),
 	},
 	{
+		answer: "closes the stream after valid JSON without a completion event",
+		message: "Memory proposal generation did not finish",
+		fulfill: () =>
+			new Response(
+				`data: ${JSON.stringify({
+					type: "response.output_text.delta",
+					delta: '{"proposals":[{"tag":"ruby","text":"Keep this"}]}',
+				})}\n\n`,
+				{ headers: { "Content-Type": "text/event-stream" } },
+			),
+	},
+	{
 		answer: 'sends the error event "overloaded"',
 		message: "overloaded",
 		fulfill: () =>
