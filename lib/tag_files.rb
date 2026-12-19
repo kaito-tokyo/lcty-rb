@@ -268,7 +268,11 @@ module Chatty
             raise HttpError.new(400, "the tag file #{File.basename(path).inspect} cannot be overwritten")
           end
           backup = File.join(backup_dir, File.basename(original))
-          FileUtils.copy_entry(original, backup, true)
+          if File.symlink?(original)
+            File.symlink(File.readlink(original), backup)
+          else
+            File.link(original, backup)
+          end
         end
         File.rename(staged, path)
         undo << [backup, original || path]

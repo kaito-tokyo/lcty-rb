@@ -490,6 +490,40 @@ class TagFilesTest < Lcty::Scenarios
     end
   end
 
+  %w[hard symbolic].each do |kind|
+    scenario "Replace-all preserves a #{kind} link after a publication failure" do
+      a = b = before = old_etag = nil
+      step("Given two tag names joined by a #{kind} link") do
+        with_tags(tag('b.html'))
+        a = File.join(dir, 'a.html')
+        b = File.join(dir, 'b.html')
+        kind == 'hard' ? File.link(b, a) : File.symlink('b.html', a)
+        before = snapshot
+        old_etag = etag
+      end
+      step('When the first replacement is published and publication of the second fails') do
+        rename = File.method(:rename)
+        fail_rename = lambda do |from, to|
+          assert File.identical?(a, b) if File.basename(from) == 'new-0'
+          raise Errno::EIO if File.basename(from) == 'new-1'
+
+          rename.call(from, to)
+        end
+        File.stub(:rename, fail_rename) do
+          replacements = [tag('a.html', 'updated'), tag('b.html', 'updated too')]
+          assert_raises(Errno::EIO) { @files.replace_all({ 'tags' => replacements }, old_etag) }
+        end
+      end
+      step('Then the original files, their link and ETag are restored') do
+        assert_equal before, snapshot
+        assert_equal old_etag, etag
+        assert File.identical?(a, b)
+        assert_equal kind == 'symbolic', File.symlink?(a)
+        assert_equal 'b.html', File.readlink(a) if kind == 'symbolic'
+      end
+    end
+  end
+
   %w[preparing publishing].each do |phase|
     scenario "Replace-all preserves the original set after a failure (#{phase})" do
       before = old_etag = replacements = nil

@@ -176,6 +176,16 @@ Feature: LCTYSP-3014 Tag files
     When the process exits after backing up the tag and before publishing its replacement
     Then the original file is still visible with the same ETag and there is a complete backup
 
+  Scenario Outline: Replace-all preserves a <kind> link after a publication failure
+    Given two tag names joined by a <kind> link
+    When the first replacement is published and publication of the second fails
+    Then the original files, their link and ETag are restored
+
+    Examples:
+      | kind     |
+      | hard     |
+      | symbolic |
+
   Scenario Outline: Replace-all preserves the original set after a failure (<phase>)
     Given two original tag files and their ETag
     When replace-all fails while <phase> the second replacement
