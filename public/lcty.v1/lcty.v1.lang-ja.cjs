@@ -95,6 +95,7 @@ LctyT.addLang("ja", {
 		"追加すべきことがなければ、proposals を空の配列にしてください。",
 	noDefinedTags: "定義のあるタグが付いていません",
 	proposalNotJson: "提案を JSON として読めませんでした",
+	proposalIncomplete: "メモリ提案の生成が途中で終了しました",
 	adopt: "採用",
 	nothingToAdd: "追加すべきことは見つかりませんでした。",
 	memoryAdded: "{n} 件をメモリに追加しました",

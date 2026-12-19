@@ -8,7 +8,7 @@ import { parseSSE } from "./sse.js";
 
 function buildBody({ backend, instructions, input, extraBody }) {
 	const extra = backend.extra || {};
-	// extraBody: parameters added for this one request only (e.g. response_format for memory proposals)
+	// extraBody: parameters added for this one request only (e.g. text.format for memory proposals)
 	const body = {
 		...extra,
 		...(extraBody || {}),

@@ -19,7 +19,7 @@ Ruby server on your own machine. Conversations are plain HTML files you can open
   libraries of the `Gemfile` (WEBrick, SQLite3, Nokogiri) installed by `bundle install`. The code keeps to Ruby 2.6,
   so macOS's own `/usr/bin/ruby`, which has those libraries already, still runs it without Bundler (`/usr/bin/ruby
   lcty.rb`); it is tested in CI, but is no longer the Ruby lcty-rb is set up for.
-- `llama-server` from llama.cpp on `PATH`, for the chat model and the embedding model.
+- `llama-server` from the latest llama.cpp release on `PATH`, for the chat model and the embedding model.
 - A current browser (Chrome or Safari).
 
 ## Run

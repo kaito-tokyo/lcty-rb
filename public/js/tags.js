@@ -508,18 +508,29 @@ export async function proposeMemory({ conv, backend, defs, signal }) {
 	const req = buildRequest({ ...conv.meta, messages: conv.messages });
 	req.input.push({ role: "user", content: proposalPrompt(defs, tags) });
 	const extraBody = {
-		response_format: {
-			type: "json_schema",
-			json_schema: { name: "memory_proposals", schema: proposalSchema(tags) },
+		reasoning_budget_tokens: 256,
+		text: {
+			format: {
+				type: "json_schema",
+				name: "memory_proposals",
+				schema: proposalSchema(tags),
+			},
 		},
 	};
 	let text = "";
 	let timings = null;
+	let completed = false;
 	for await (const ev of stream({ backend, ...req, extraBody, signal })) {
 		if (ev.type === "text") text += ev.delta;
-		else if (ev.type === "done") timings = ev.timings;
-		else if (ev.type === "error") throw new Error(ev.message);
+		else if (ev.type === "done") {
+			completed = !ev.incomplete;
+			timings = ev.timings;
+		} else if (ev.type === "error") throw new Error(ev.message);
 	}
+	if (!completed)
+		throw new Error(
+			tr("proposalIncomplete", "Memory proposal generation did not finish"),
+		);
 	// The reply must be an object whose proposals, when present, is a list; entries that are not proposals are skipped
 	const isObject = (v) =>
 		v !== null && typeof v === "object" && !Array.isArray(v);

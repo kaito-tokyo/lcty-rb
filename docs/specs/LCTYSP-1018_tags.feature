@@ -320,7 +320,8 @@ Feature: LCTYSP-1018 Tags, drafts and memory
     Then one request is sent to http://llm.test/v1/responses with the key as a bearer token
     And its body has the backend's extra, the model "m", stream, the instructions and the conversation's user message and reply
     And its last input is the temporary user message listing the current memory of "Ruby" and "Go"
-    And its response_format is the JSON schema "memory_proposals" with the tags "Ruby" and "Go"
+    And its text.format is the JSON schema "memory_proposals" with the tags "Ruby" and "Go"
+    And it limits reasoning to 256 tokens without changing the thinking template
     And it returns the trimmed proposals for "Ruby" and "Go" with their files, the tags "Ruby" and "Go" with their files and the timings of the reply
     And the conversation's messages are unchanged
 
@@ -358,6 +359,9 @@ Feature: LCTYSP-1018 Tags, drafts and memory
       | replies with "null"                    | Could not read the proposal as JSON |
       | replies with a list                    | Could not read the proposal as JSON |
       | replies with proposals that is a text  | Could not read the proposal as JSON |
+      | runs out of output tokens during reasoning | Memory proposal generation did not finish |
+      | closes the stream after valid JSON without a completion event | The reply stream ended before completion |
+      | sends DONE after valid JSON without a completion event | Memory proposal generation did not finish |
       | sends the error event "overloaded"     | overloaded                          |
       | answers with the status 500 and "boom" | HTTP 500: boom                      |
 

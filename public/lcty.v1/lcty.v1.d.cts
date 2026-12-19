@@ -103,6 +103,7 @@ type LctyTextKey =
 	| "proposalPrompt4"
 	| "noDefinedTags"
 	| "proposalNotJson"
+	| "proposalIncomplete"
 	| "adopt"
 	| "nothingToAdd"
 	| "memoryAdded"
