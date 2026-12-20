@@ -489,6 +489,59 @@ class TagFilesTest < Lcty::Scenarios
     end
   end
 
+  scenario 'Replace-all copies a single-link tag when hard-link creation is denied' do
+    path = original = old_etag = nil
+    step('Given an original regular tag file with one link') do
+      with_tags(tag('a.html'))
+      path = File.join(dir, 'a.html')
+      original = File.binread(path)
+      old_etag = etag
+    end
+    step('When File.link raises EPERM during replacement') do
+      rename = File.method(:rename)
+      inspect_publish = lambda do |from, to|
+        if to == path
+          assert_equal original, File.binread(path)
+          assert_equal original, File.binread(File.join(File.dirname(from), 'old', 'a.html'))
+        end
+        rename.call(from, to)
+      end
+      with_stub(File, :link, ->(*_args) { raise Errno::EPERM }) do
+        with_stub(File, :rename, inspect_publish) do
+          @files.replace_all({ 'tags' => [tag('a.html', 'updated')] }, old_etag)
+        end
+      end
+    end
+    step('Then the replacement is published and its ETag changes') do
+      assert_equal [ordered(tag('a.html', 'updated'), 10)], tags
+      refute_equal old_etag, etag
+    end
+  end
+
+  scenario 'Replace-all refuses to copy a multiply linked tag when hard-link creation is denied' do
+    a = b = before = old_etag = nil
+    step('Given two tag names joined by a hard link') do
+      with_tags(tag('b.html'))
+      a = File.join(dir, 'a.html')
+      b = File.join(dir, 'b.html')
+      File.link(b, a)
+      before = snapshot
+      old_etag = etag
+    end
+    step('When File.link raises EPERM during replacement') do
+      with_stub(File, :link, ->(*_args) { raise Errno::EPERM }) do
+        assert_raises(Errno::EPERM) do
+          @files.replace_all({ 'tags' => [tag('a.html', 'updated')] }, old_etag)
+        end
+      end
+    end
+    step('Then the original files, their link and ETag are unchanged') do
+      assert_equal before, snapshot
+      assert File.identical?(a, b)
+      assert_equal old_etag, etag
+    end
+  end
+
   %w[hard symbolic].each do |kind|
     scenario "Replace-all preserves a #{kind} link after a publication failure" do
       a = b = before = old_etag = nil

@@ -176,6 +176,16 @@ Feature: LCTYSP-3014 Tag files
     When the process exits after backing up the tag and before publishing its replacement
     Then the original file is still visible with the same ETag and there is a complete backup
 
+  Scenario: Replace-all copies a single-link tag when hard-link creation is denied
+    Given an original regular tag file with one link
+    When File.link raises EPERM during replacement
+    Then the replacement is published and its ETag changes
+
+  Scenario: Replace-all refuses to copy a multiply linked tag when hard-link creation is denied
+    Given two tag names joined by a hard link
+    When File.link raises EPERM during replacement
+    Then the original files, their link and ETag are unchanged
+
   Scenario Outline: Replace-all preserves a <kind> link after a publication failure
     Given two tag names joined by a <kind> link
     When the first replacement is published and publication of the second fails

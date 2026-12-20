@@ -271,7 +271,7 @@ module Chatty
           if File.symlink?(original)
             File.symlink(File.readlink(original), backup)
           else
-            File.link(original, backup)
+            backup_tag_file(original, backup)
           end
         end
         File.rename(staged, path)
@@ -303,6 +303,15 @@ module Chatty
       elsif stage
         FileUtils.rm_rf(stage)
       end
+    end
+
+    def backup_tag_file(original, backup)
+      File.link(original, backup)
+    rescue Errno::EPERM
+      stat = File.lstat(original)
+      raise unless stat.file? && stat.nlink == 1
+
+      FileUtils.copy_entry(original, backup, true)
     end
 
     # The path of the tag file `file` that replace-all keeps as it is: it must be listed (under this name, or under
