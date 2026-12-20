@@ -8,7 +8,6 @@
 # side by side. Every test has its own tag directory and lock file in a temporary directory.
 
 require_relative 'helper'
-require 'minitest/mock'
 require 'time'
 require 'stringio'
 require 'tag_files'
@@ -473,7 +472,7 @@ class TagFilesTest < Lcty::Scenarios
 
           rename.call(from, to)
         end
-        File.stub(:rename, interrupt) do
+        with_stub(File, :rename, interrupt) do
           @files.replace_all({ 'tags' => [tag('a.html', 'updated')] }, old_etag)
         end
         exit! 1
@@ -509,7 +508,7 @@ class TagFilesTest < Lcty::Scenarios
 
           rename.call(from, to)
         end
-        File.stub(:rename, fail_rename) do
+        with_stub(File, :rename, fail_rename) do
           replacements = [tag('a.html', 'updated'), tag('b.html', 'updated too')]
           assert_raises(Errno::EIO) { @files.replace_all({ 'tags' => replacements }, old_etag) }
         end
@@ -541,7 +540,7 @@ class TagFilesTest < Lcty::Scenarios
 
           rename.call(from, to)
         end
-        File.stub(:rename, fail_rename) do
+        with_stub(File, :rename, fail_rename) do
           assert_raises(Errno::EIO) { @files.replace_all({ 'tags' => replacements }, old_etag) }
         end
       end

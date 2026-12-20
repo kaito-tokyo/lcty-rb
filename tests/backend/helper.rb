@@ -46,6 +46,19 @@ module Lcty
       define_method(name, &block)
     end
 
+    # Replace a method temporarily for failure injection on both supported Minitest versions.
+    def with_stub(receiver, name, replacement)
+      original = receiver.method(name)
+      singleton = receiver.singleton_class
+      singleton.define_method(name) { |*args| replacement.call(*args) }
+      begin
+        yield
+      ensure
+        singleton.remove_method(name)
+        singleton.define_method(name, original) if original.owner == singleton
+      end
+    end
+
     # One line of the Scenario. A failed assertion inside it is reported with the line in front.
     def step(line)
       yield

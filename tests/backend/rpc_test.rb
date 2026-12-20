@@ -9,7 +9,6 @@
 # The server, "a page" and the helpers are those of rpc_support.rb.
 
 require_relative 'rpc_support'
-require 'minitest/mock'
 
 class RpcTest < Lcty::Scenarios
   include RpcSupport
@@ -327,8 +326,8 @@ class RpcTest < Lcty::Scenarios
     end
     step('When a long reply is appended with full decoding and full indexing disabled') do
       reply = model_attrs(('x' * 6100) + ' loonbird')
-      Chatty::ConvHtml.stub(:decode, unexpected) do
-        Rpc.index.stub(:sync, unexpected) do
+      with_stub(Chatty::ConvHtml, :decode, unexpected) do
+        with_stub(Rpc.index, :sync, unexpected) do
           assert append(cid, system['id'], reply).fetch('result')
         end
       end
@@ -340,8 +339,8 @@ class RpcTest < Lcty::Scenarios
       assert_equal [cid], Rpc.index.convs_with_tags(['birds'])
     end
     step('When the reply is unappended with full decoding and full indexing disabled') do
-      Chatty::ConvHtml.stub(:decode, unexpected) do
-        Rpc.index.stub(:sync, unexpected) do
+      with_stub(Chatty::ConvHtml, :decode, unexpected) do
+        with_stub(Rpc.index, :sync, unexpected) do
           assert unappend(cid, reply['id']).fetch('result')
         end
       end
@@ -408,7 +407,7 @@ class RpcTest < Lcty::Scenarios
       pg.call('c.subscribe', 'cid' => cid, 'last' => u['id'])
     end
     step('When the page appends a reply while writing the cached count fails') do
-      Rpc.index.stub(:put_record_count, unavailable) do
+      with_stub(Rpc.index, :put_record_count, unavailable) do
         assert_equal m, append(cid, u['id'], m, via: pg).fetch('result').fetch('attrs')
         assert_equal 2, count_row.().fetch('count')
       end
@@ -426,7 +425,7 @@ class RpcTest < Lcty::Scenarios
       assert_equal [cid], hits.()
     end
     step('When the page unappends the reply while updating the keyword index fails') do
-      Rpc.index.stub(:update_tail_round, unavailable) do
+      with_stub(Rpc.index, :update_tail_round, unavailable) do
         assert unappend(cid, m['id'], via: pg).fetch('result').fetch('version')
       end
     end

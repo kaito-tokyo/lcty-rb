@@ -10,7 +10,6 @@
 # directory of the other tests is never converted.
 
 require_relative 'helper'
-require 'minitest/mock'
 require 'stringio'
 require 'base64'
 require 'digest'
@@ -205,7 +204,7 @@ class ConvertCTest < Lcty::Scenarios
       text = old_file('conv-retry', [reply('answer', 'id' => 'old-reply', 'usage' => { 'output_tokens' => 3 })])
     end
     step('When the replacement fails after the backup and statistics have been written') do
-      File.stub(:rename, ->(*_args) { raise Errno::EIO }) { result, = run_convert }
+      with_stub(File, :rename, ->(*_args) { raise Errno::EIO }) { result, = run_convert }
     end
     step('Then the original file and its complete backup remain and the statistics are present') do
       assert_equal ['conv-retry.html'], result[:failed]
