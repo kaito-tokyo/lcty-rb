@@ -518,6 +518,59 @@ class TagFilesTest < Lcty::Scenarios
     end
   end
 
+  scenario 'Replace-all restores original ownership when a copied backup cannot preserve it' do
+    path = original = before = old_etag = nil
+    step('Given an original regular tag file with one link and another tag') do
+      with_tags(tag('a.html'), tag('b.html'))
+      path = File.join(dir, 'a.html')
+      original = File.stat(path)
+      before = snapshot
+      old_etag = etag
+    end
+    step('When linking the first tag is denied, its copy has different ownership and publishing the second fails') do
+      link = File.method(:link)
+      stat = File.method(:stat)
+      rename = File.method(:rename)
+      different_owner = Struct.new(:uid, :gid).new(original.uid + 1, original.gid + 1)
+      deny_link = lambda do |from, to|
+        raise Errno::EPERM if from == path
+
+        link.call(from, to)
+      end
+      stat_copy = lambda do |name|
+        if File.basename(name) == 'a.html' && File.basename(File.dirname(name)) == 'old'
+          assert_equal original.ino, stat.call(path).ino
+          different_owner
+        else
+          stat.call(name)
+        end
+      end
+      fail_second = lambda do |from, to|
+        if File.basename(from) == 'new-1'
+          refute_equal original.ino, stat.call(path).ino
+          backup = File.join(File.dirname(from), 'old', 'a.html')
+          assert_equal original.ino, stat.call(backup).ino
+          raise Errno::EIO
+        end
+        rename.call(from, to)
+      end
+      with_stub(File, :link, deny_link) do
+        with_stub(File, :stat, stat_copy) do
+          with_stub(File, :rename, fail_second) do
+            replacements = [tag('a.html', 'updated'), tag('b.html', 'updated too')]
+            assert_raises(Errno::EIO) { @files.replace_all({ 'tags' => replacements }, old_etag) }
+          end
+        end
+      end
+    end
+    step('Then the original inode, owner, group, files and ETag are restored') do
+      restored = File.stat(path)
+      assert_equal [original.ino, original.uid, original.gid], [restored.ino, restored.uid, restored.gid]
+      assert_equal before, snapshot
+      assert_equal old_etag, etag
+    end
+  end
+
   scenario 'Replace-all refuses to copy a multiply linked tag when hard-link creation is denied' do
     a = b = before = old_etag = nil
     step('Given two tag names joined by a hard link') do

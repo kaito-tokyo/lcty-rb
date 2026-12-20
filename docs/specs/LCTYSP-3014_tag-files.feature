@@ -181,6 +181,11 @@ Feature: LCTYSP-3014 Tag files
     When File.link raises EPERM during replacement
     Then the replacement is published and its ETag changes
 
+  Scenario: Replace-all restores original ownership when a copied backup cannot preserve it
+    Given an original regular tag file with one link and another tag
+    When linking the first tag is denied, its copy has different ownership and publishing the second fails
+    Then the original inode, owner, group, files and ETag are restored
+
   Scenario: Replace-all refuses to copy a multiply linked tag when hard-link creation is denied
     Given two tag names joined by a hard link
     When File.link raises EPERM during replacement

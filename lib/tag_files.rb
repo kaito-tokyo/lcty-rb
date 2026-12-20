@@ -261,6 +261,7 @@ module Chatty
       end
       replacements.each do |staged, path|
         original = backup = nil
+        exchange = false
         if File.exist?(path) || File.symlink?(path)
           original = originals.find { |old| old == path } ||
                      originals.find { |old| !File.symlink?(old) && File.identical?(old, path) }
@@ -271,10 +272,15 @@ module Chatty
           if File.symlink?(original)
             File.symlink(File.readlink(original), backup)
           else
-            backup_tag_file(original, backup)
+            exchange = !backup_tag_file(original, backup)
           end
         end
-        File.rename(staged, path)
+        if exchange
+          File.rename(staged, backup)
+          exchange_tag_files(backup, path)
+        else
+          File.rename(staged, path)
+        end
         undo << [backup, original || path]
         published << path
         originals.delete(original) if original
@@ -307,11 +313,34 @@ module Chatty
 
     def backup_tag_file(original, backup)
       File.link(original, backup)
+      true
     rescue Errno::EPERM
       stat = File.lstat(original)
       raise unless stat.file? && stat.nlink == 1
 
       FileUtils.copy_entry(original, backup, true)
+      copied = File.stat(backup)
+      copied.uid == stat.uid && copied.gid == stat.gid
+    end
+
+    # Retain the original inode at the staging path if the copy could not preserve ownership.
+    def exchange_tag_files(staged, path)
+      require 'fiddle'
+      int = Fiddle::TYPE_INT
+      pointer = Fiddle::TYPE_VOIDP
+      libc = Fiddle::Handle::DEFAULT
+      case RUBY_PLATFORM
+      when /linux/
+        exchange = Fiddle::Function.new(libc['renameat2'], [int, pointer, int, pointer, int], int)
+        cwd = -100 # AT_FDCWD
+        result = exchange.call(cwd, staged, cwd, path, 2) # RENAME_EXCHANGE
+      when /darwin/
+        exchange = Fiddle::Function.new(libc['renamex_np'], [pointer, pointer, int], int)
+        result = exchange.call(staged, path, 2) # RENAME_SWAP
+      else
+        raise Errno::ENOSYS, 'atomic tag file exchange'
+      end
+      raise SystemCallError.new("exchanging tag file #{path}", Fiddle.last_error) unless result.zero?
     end
 
     # The path of the tag file `file` that replace-all keeps as it is: it must be listed (under this name, or under
