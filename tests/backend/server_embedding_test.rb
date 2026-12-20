@@ -252,6 +252,40 @@ class ServerEmbeddingTest < Lcty::Scenarios
     end
   end
 
+  scenario 'A failed embedding batch does not stop later conversations' do
+    indexer = first_cid = first = second = nil
+    step('Given a data directory with the conversation "c1" holding a system message, a user message and a model reply') { background }
+    step('Given the embedding is started and has embedded "c1"') { started_and_embedded }
+    step('And an indexer whose first conversation raises an unexpected error') do
+      Embedding.indexer.stop
+      first_cid = @cid
+      first = append_msg(first_cid, @model, 'user', 'Broken input')
+      background
+      second = @user
+      real = Embedding.server
+      server = Object.new
+      server.define_singleton_method(:embed) do |texts|
+        raise IOError, 'injected failure' if texts.any? { |text| text.include?('Broken input') }
+
+        real.embed(texts)
+      end
+      indexer = Embedding::Indexer.new(pair: Embedding.pair, server: server, conv_dir: ConvStore::DIR, log: @log)
+    end
+    step('When the failing conversation is queued before a healthy conversation') do
+      indexer.enqueue(first_cid, bare(first))
+      indexer.enqueue(@cid, bare(second))
+      indexer.start
+    end
+    step('Then the error is logged and the healthy conversation is indexed') do
+      assert indexer.drain(3), @log.string
+      assert_match(/batch for #{Regexp.escape(first_cid)} failed: IOError: injected failure/, @log.string)
+      refute valid?(first)
+      assert valid?(second)
+    end
+  ensure
+    indexer&.stop
+  end
+
   scenario 'The JSON of the pair is revalidated by its ETag' do
     first = second = nil
     step('Given a data directory with the conversation "c1" holding a system message, a user message and a model reply') { background }

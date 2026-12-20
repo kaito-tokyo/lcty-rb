@@ -122,6 +122,14 @@ Feature: LCTYSP-1019 The search panel of the sidebar
     And the answer to "first" arrives last
     Then the list shows "b"
 
+  Scenario: Typing drops an older result during the search delay
+    Given the lists have been read into the copies and refresh() has shown them
+    And the answer to "first" is held and POST /v1/search answers "second" with the round "r-b" of "b"
+    When setQuery searches "first" and "second" is typed into the box
+    And the answer to "first" arrives before 250 ms have passed
+    Then the list still shows "a", "b" and "c", the status is empty and "second" has not been sent
+    And after 250 ms the list shows the result for "second", "b"
+
   Scenario: Clearing the box drops a search still in flight
     Given the lists have been read into the copies and refresh() has shown them
     And POST /v1/search answers "hello" late with the round "r-a" of "a"

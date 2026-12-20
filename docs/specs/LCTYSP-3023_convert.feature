@@ -48,10 +48,17 @@ Feature: LCTYSP-3023 Converting the conversation files
     When ConvertC.run converts it
     Then c-former/ holds the file as it was, with its modification time
 
-  Scenario: A copy in c-former/ already stops the conversion of the file
+  Scenario: A different copy in c-former/ stops the conversion of the file
     Given a file in the format of LCTYSP-0003 and a file of the same name in c-former/
     When ConvertC.run runs
     Then the file is reported as failed and neither file has changed
+
+  Scenario: Conversion can resume after the replacement fails
+    Given a legacy reply with statistics and an id that needs replacement
+    When the replacement fails after the backup and statistics have been written
+    Then the original file and its complete backup remain and the statistics are present
+    When ConvertC.run is retried
+    Then the conversation is converted and its statistics refer only to the converted reply
 
   Scenario: A file in the lcty-msg format is left as it is
     Given a file in the lcty-msg format

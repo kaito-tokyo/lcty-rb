@@ -18,6 +18,7 @@
 require 'digest'
 require 'fileutils'
 require 'securerandom'
+require 'tmpdir'
 require 'time'
 require 'nokogiri'
 require_relative 'config'
@@ -127,22 +128,10 @@ module Chatty
         kept = kept.map { |t| kept_path!(t['file'], before) }
         written.each do |t|
           path = File.join(@dir, t['file'])
-          next unless File.exist?(path) && kept.any? { |k| File.identical?(k, path) }
+          next unless kept.any? { |k| File.identical?(k, path) }
           raise HttpError.new(400, "the tag file #{t['file'].inspect} cannot be read, so it cannot be overwritten")
         end
-        written = written.each_with_index.map do |t, i|
-          path = File.join(@dir, t['file'])
-          write_atomic(path, build(t.merge('order' => (i + 1) * ORDER_STEP)))
-          path
-        end
-        # Delete the tag files that are not in the set. A file just written may be listed under a name that is not
-        # byte-equal to the one sent (HFS+ decomposes names), so compare the files themselves, not their names.
-        before.each_key do |name|
-          path = File.join(@dir, name)
-          next if (written + kept).any? { |w| File.identical?(w, path) }
-          File.unlink(path) if File.exist?(path)
-        end
-        etag_of(listed)
+        replace_files(before.keys.map { |name| File.join(@dir, name) }, written, kept)
       end
     end
 
@@ -255,6 +244,103 @@ module Chatty
           end
         end
       end
+    end
+
+    # Prepare all replacements and keep backups until publication and removal of omitted files succeed.
+    def replace_files(originals, tags, kept)
+      undo = []
+      published = []
+      preserve_stage = false
+      stage = Dir.mktmpdir('.replace-', @dir)
+      backup_dir = File.join(stage, 'old')
+      Dir.mkdir(backup_dir)
+      replacements = tags.each_with_index.map do |tag, i|
+        staged = File.join(stage, "new-#{i}")
+        write_atomic(staged, build(tag.merge('order' => (i + 1) * ORDER_STEP)))
+        [staged, File.join(@dir, tag['file'])]
+      end
+      replacements.each do |staged, path|
+        original = backup = nil
+        exchange = false
+        if File.exist?(path) || File.symlink?(path)
+          original = originals.find { |old| old == path } ||
+                     originals.find { |old| !File.symlink?(old) && File.identical?(old, path) }
+          unless original && published.none? { |other| File.identical?(other, path) }
+            raise HttpError.new(400, "the tag file #{File.basename(path).inspect} cannot be overwritten")
+          end
+          backup = File.join(backup_dir, File.basename(original))
+          if File.symlink?(original)
+            File.symlink(File.readlink(original), backup)
+          else
+            exchange = !backup_tag_file(original, backup)
+          end
+        end
+        if exchange
+          File.rename(staged, backup)
+          exchange_tag_files(backup, path)
+        else
+          File.rename(staged, path)
+        end
+        undo << [backup, original || path]
+        published << path
+        originals.delete(original) if original
+      end
+      retained = published + kept
+      originals.each do |path|
+        next if retained.any? { |other| File.identical?(other, path) }
+
+        next unless File.exist?(path)
+
+        backup = File.join(backup_dir, File.basename(path))
+        File.rename(path, backup)
+        undo << [backup, path]
+      end
+      etag_of(listed)
+    rescue StandardError
+      preserve_stage = true
+      undo.reverse_each do |backup, path|
+        backup ? File.rename(backup, path) : File.unlink(path)
+      end
+      preserve_stage = false
+      raise
+    ensure
+      if preserve_stage
+        warn "lcty-rb: could not restore tag files; originals remain in #{stage}"
+      elsif stage
+        FileUtils.rm_rf(stage)
+      end
+    end
+
+    def backup_tag_file(original, backup)
+      File.link(original, backup)
+      true
+    rescue Errno::EPERM
+      stat = File.lstat(original)
+      raise unless stat.file? && stat.nlink == 1
+
+      FileUtils.copy_entry(original, backup, true)
+      copied = File.stat(backup)
+      copied.uid == stat.uid && copied.gid == stat.gid
+    end
+
+    # Retain the original inode at the staging path if the copy could not preserve ownership.
+    def exchange_tag_files(staged, path)
+      require 'fiddle'
+      int = Fiddle::TYPE_INT
+      pointer = Fiddle::TYPE_VOIDP
+      libc = Fiddle::Handle::DEFAULT
+      case RUBY_PLATFORM
+      when /linux/
+        exchange = Fiddle::Function.new(libc['renameat2'], [int, pointer, int, pointer, int], int)
+        cwd = -100 # AT_FDCWD
+        result = exchange.call(cwd, staged, cwd, path, 2) # RENAME_EXCHANGE
+      when /darwin/
+        exchange = Fiddle::Function.new(libc['renamex_np'], [pointer, pointer, int], int)
+        result = exchange.call(staged, path, 2) # RENAME_SWAP
+      else
+        raise Errno::ENOSYS, 'atomic tag file exchange'
+      end
+      raise SystemCallError.new("exchanging tag file #{path}", Fiddle.last_error) unless result.zero?
     end
 
     # The path of the tag file `file` that replace-all keeps as it is: it must be listed (under this name, or under

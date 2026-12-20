@@ -11,6 +11,7 @@ source "https://rubygems.org"
 ruby "~> 4.0.0"
 
 gem "base64", "~> 0.3"
+gem "fiddle", "~> 1.1"
 gem "nokogiri", "~> 1.19"
 gem "sqlite3", "~> 2.10"
 gem "webrick", "~> 1.9"

@@ -143,11 +143,14 @@ the version they were last brought to, so that an older answer never overwrites 
 - **The server counts when it writes the file and caches the count in `_index.sqlite`:** creating a conversation, and
   appending or unappending an element, store the file's new count in a table of its own there,
   `c_recordcount (cid TEXT PRIMARY KEY, count INTEGER NOT NULL)`, while the conversation's write is still in progress,
-  so a count is never read from a file being written. The count is answered from this table, never from the file: a
-  conversation the table has no row for has its count answered as unknown (`null`), and the sidebar shows no number
-  for it. The table is derived data like the rest of `_index.sqlite` ([LCTYSP-0007](LCTYSP-0007_search.md)) and is
-  filled at startup by counting the lines of the files. The `conv_stats` of the search index (the number of messages
-  behind `messages_hint`) went with `messages_hint`.
+  so a count is never read from a file being written. A conversation with no known count has its count answered as
+  unknown (`null`), and the sidebar shows no number for it. The table is derived data like the rest of `_index.sqlite`
+  ([LCTYSP-0007](LCTYSP-0007_search.md)) and is filled at startup by counting the lines of the files. The `conv_stats`
+  of the search index (the number of messages behind `messages_hint`) went with `messages_hint`.
+- **A failed derived-index update can be retried.** Once the conversation file is written successfully, the RPC
+  confirms the change and sends its usual notification. The server remembers its latest count in memory and retries
+  indexing that conversation on a subsequent count, keyword search or snippet request. If the count write still
+  fails but the cached counts can be read, the count list uses the latest count held in memory.
 - **The `tags_hint` and `messages_hint` of version 1** (from the search index) went with those rows. A file of
   LCTYSP-0003 not yet converted has no tags in the sidebar unless its tags were changed (`data-setup-tags` is not
   read); `tools/convert.rb` writes them into `t_has_many_c`.

@@ -456,6 +456,212 @@ class TagFilesTest < Lcty::Scenarios
     step('Then get-all gives another ETag again') { refute_equal old, etag }
   end
 
+  scenario 'A tag remains visible if the process stops before its replacement is published' do
+    path = original = old_etag = nil
+    step('Given an original tag file and its ETag') do
+      with_tags(tag('a.html'))
+      path = File.join(dir, 'a.html')
+      original = File.binread(path)
+      old_etag = etag
+    end
+    step('When the process exits after backing up the tag and before publishing its replacement') do
+      pid = fork do
+        rename = File.method(:rename)
+        interrupt = lambda do |from, to|
+          exit! 79 if to == path && File.basename(from) == 'new-0'
+
+          rename.call(from, to)
+        end
+        with_stub(File, :rename, interrupt) do
+          @files.replace_all({ 'tags' => [tag('a.html', 'updated')] }, old_etag)
+        end
+        exit! 1
+      end
+      assert_equal 79, Process.wait2(pid).last.exitstatus
+    end
+    step('Then the original file is still visible with the same ETag and there is a complete backup') do
+      new_files
+      assert_equal [ordered(tag('a.html'), 10)], tags
+      assert_equal original, File.binread(path)
+      assert_equal old_etag, etag
+      backups = Dir.glob(File.join(dir, '.replace-*/old/a.html'))
+      assert_equal [original], backups.map { |backup| File.binread(backup) }
+    end
+  end
+
+  scenario 'Replace-all copies a single-link tag when hard-link creation is denied' do
+    path = original = old_etag = nil
+    step('Given an original regular tag file with one link') do
+      with_tags(tag('a.html'))
+      path = File.join(dir, 'a.html')
+      original = File.binread(path)
+      old_etag = etag
+    end
+    step('When File.link raises EPERM during replacement') do
+      rename = File.method(:rename)
+      inspect_publish = lambda do |from, to|
+        if to == path
+          assert_equal original, File.binread(path)
+          assert_equal original, File.binread(File.join(File.dirname(from), 'old', 'a.html'))
+        end
+        rename.call(from, to)
+      end
+      with_stub(File, :link, ->(*_args) { raise Errno::EPERM }) do
+        with_stub(File, :rename, inspect_publish) do
+          @files.replace_all({ 'tags' => [tag('a.html', 'updated')] }, old_etag)
+        end
+      end
+    end
+    step('Then the replacement is published and its ETag changes') do
+      assert_equal [ordered(tag('a.html', 'updated'), 10)], tags
+      refute_equal old_etag, etag
+    end
+  end
+
+  scenario 'Replace-all restores original ownership when a copied backup cannot preserve it' do
+    path = original = before = old_etag = nil
+    step('Given an original regular tag file with one link and another tag') do
+      with_tags(tag('a.html'), tag('b.html'))
+      path = File.join(dir, 'a.html')
+      original = File.stat(path)
+      before = snapshot
+      old_etag = etag
+    end
+    step('When linking the first tag is denied, its copy has different ownership and publishing the second fails') do
+      link = File.method(:link)
+      stat = File.method(:stat)
+      rename = File.method(:rename)
+      different_owner = Struct.new(:uid, :gid).new(original.uid + 1, original.gid + 1)
+      deny_link = lambda do |from, to|
+        raise Errno::EPERM if from == path
+
+        link.call(from, to)
+      end
+      stat_copy = lambda do |name|
+        if File.basename(name) == 'a.html' && File.basename(File.dirname(name)) == 'old'
+          assert_equal original.ino, stat.call(path).ino
+          different_owner
+        else
+          stat.call(name)
+        end
+      end
+      fail_second = lambda do |from, to|
+        if File.basename(from) == 'new-1'
+          refute_equal original.ino, stat.call(path).ino
+          backup = File.join(File.dirname(from), 'old', 'a.html')
+          assert_equal original.ino, stat.call(backup).ino
+          raise Errno::EIO
+        end
+        rename.call(from, to)
+      end
+      with_stub(File, :link, deny_link) do
+        with_stub(File, :stat, stat_copy) do
+          with_stub(File, :rename, fail_second) do
+            replacements = [tag('a.html', 'updated'), tag('b.html', 'updated too')]
+            assert_raises(Errno::EIO) { @files.replace_all({ 'tags' => replacements }, old_etag) }
+          end
+        end
+      end
+    end
+    step('Then the original inode, owner, group, files and ETag are restored') do
+      restored = File.stat(path)
+      assert_equal [original.ino, original.uid, original.gid], [restored.ino, restored.uid, restored.gid]
+      assert_equal before, snapshot
+      assert_equal old_etag, etag
+    end
+  end
+
+  scenario 'Replace-all refuses to copy a multiply linked tag when hard-link creation is denied' do
+    a = b = before = old_etag = nil
+    step('Given two tag names joined by a hard link') do
+      with_tags(tag('b.html'))
+      a = File.join(dir, 'a.html')
+      b = File.join(dir, 'b.html')
+      File.link(b, a)
+      before = snapshot
+      old_etag = etag
+    end
+    step('When File.link raises EPERM during replacement') do
+      with_stub(File, :link, ->(*_args) { raise Errno::EPERM }) do
+        assert_raises(Errno::EPERM) do
+          @files.replace_all({ 'tags' => [tag('a.html', 'updated')] }, old_etag)
+        end
+      end
+    end
+    step('Then the original files, their link and ETag are unchanged') do
+      assert_equal before, snapshot
+      assert File.identical?(a, b)
+      assert_equal old_etag, etag
+    end
+  end
+
+  %w[hard symbolic].each do |kind|
+    scenario "Replace-all preserves a #{kind} link after a publication failure" do
+      a = b = before = old_etag = nil
+      step("Given two tag names joined by a #{kind} link") do
+        with_tags(tag('b.html'))
+        a = File.join(dir, 'a.html')
+        b = File.join(dir, 'b.html')
+        kind == 'hard' ? File.link(b, a) : File.symlink('b.html', a)
+        before = snapshot
+        old_etag = etag
+      end
+      step('When the first replacement is published and publication of the second fails') do
+        rename = File.method(:rename)
+        fail_rename = lambda do |from, to|
+          assert File.identical?(a, b) if File.basename(from) == 'new-0'
+          raise Errno::EIO if File.basename(from) == 'new-1'
+
+          rename.call(from, to)
+        end
+        with_stub(File, :rename, fail_rename) do
+          replacements = [tag('a.html', 'updated'), tag('b.html', 'updated too')]
+          assert_raises(Errno::EIO) { @files.replace_all({ 'tags' => replacements }, old_etag) }
+        end
+      end
+      step('Then the original files, their link and ETag are restored') do
+        assert_equal before, snapshot
+        assert_equal old_etag, etag
+        assert File.identical?(a, b)
+        assert_equal kind == 'symbolic', File.symlink?(a)
+        assert_equal 'b.html', File.readlink(a) if kind == 'symbolic'
+      end
+    end
+  end
+
+  %w[preparing publishing].each do |phase|
+    scenario "Replace-all preserves the original set after a failure (#{phase})" do
+      before = old_etag = replacements = nil
+      step('Given two original tag files and their ETag') do
+        with_tags(tag('a.html'), tag('b.html'))
+        before = snapshot
+        old_etag = etag
+        replacements = [tag('a.html', 'updated'), tag('c.html')]
+      end
+      step("When replace-all fails while #{phase} the second replacement") do
+        rename = File.method(:rename)
+        fail_rename = lambda do |from, to|
+          target = phase == 'preparing' ? to : from
+          raise Errno::EIO if File.basename(target) == 'new-1'
+
+          rename.call(from, to)
+        end
+        with_stub(File, :rename, fail_rename) do
+          assert_raises(Errno::EIO) { @files.replace_all({ 'tags' => replacements }, old_etag) }
+        end
+      end
+      step('Then the original files and ETag are restored') do
+        assert_equal before, snapshot
+        assert_equal old_etag, etag
+        assert_empty Dir.glob(File.join(dir, '.replace-*'))
+      end
+      step('And the same replacement can be retried with that ETag') do
+        assert_equal @files.replace_all({ 'tags' => replacements }, old_etag), etag
+        assert_equal replacements.each_with_index.map { |t, i| t.merge('order' => (i + 1) * 10) }, tags
+      end
+    end
+  end
+
   {
     'no If-Match' => [->(_) { nil }, 428, 'If-Match is required'],
     'an empty If-Match' => [->(_) { '' }, 428, 'If-Match is required'],

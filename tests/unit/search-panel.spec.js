@@ -739,6 +739,72 @@ test("An older search that ends later is dropped", async ({
 	});
 });
 
+test("Typing drops an older result during the search delay", async ({
+	page,
+	context,
+}) => {
+	const server = await background(page, context);
+	await givenTheLoadedPanel(page);
+	await test.step('And the answer to "first" is held and POST /v1/search answers "second" with the round "r-b" of "b"', async () => {
+		searchReturns(server, [["r-b", "b"]]);
+		const now = Date.now();
+		await page.clock.install({ time: now });
+		await page.clock.pauseAt(now + 1000);
+		await page.evaluate((id) => {
+			const fetch = window.fetch;
+			window.embedError = new Error("embedding unavailable");
+			window.fetch = (url, init) => {
+				if (
+					!String(url).endsWith("/v1/search") ||
+					JSON.parse(init.body).q !== "first"
+				) {
+					return fetch(url, init);
+				}
+				return new Promise((resolve) => {
+					window.answerFirst = () =>
+						resolve({
+							ok: true,
+							json: async () => ({
+								results: [{ id, conv_id: "a", snippet: "r-a" }],
+							}),
+						});
+				});
+			};
+		}, R["r-a"]);
+	});
+	await test.step('When setQuery searches "first" and "second" is typed into the box', async () => {
+		await page.evaluate(() => {
+			window.panel.setQuery("first");
+			const box = document.getElementById("box");
+			box.value = "second";
+			box.dispatchEvent(new Event("input"));
+		});
+	});
+	await test.step('And the answer to "first" arrives before 250 ms have passed', async () => {
+		await page.evaluate(async () => {
+			window.answerFirst();
+			// Let the search's promise chain finish without advancing the debounce timer.
+			const { port1, port2 } = new MessageChannel();
+			await new Promise((resolve) => {
+				port1.onmessage = resolve;
+				port2.postMessage(null);
+			});
+			port1.close();
+			port2.close();
+		});
+	});
+	await test.step('Then the list still shows "a", "b" and "c", the status is empty and "second" has not been sent', async () => {
+		expect(await listIds(page)).toEqual(["a", "b", "c"]);
+		expect(await statusText(page)).toBe("");
+		expect(server.searches).toEqual([]);
+	});
+	await test.step('And after 250 ms the list shows the result for "second", "b"', async () => {
+		await page.clock.runFor(250);
+		await expect.poll(() => listIds(page)).toEqual(["b"]);
+		expect(server.searches.map((s) => s.q)).toEqual(["second"]);
+	});
+});
+
 test("Clearing the box drops a search still in flight", async ({
 	page,
 	context,

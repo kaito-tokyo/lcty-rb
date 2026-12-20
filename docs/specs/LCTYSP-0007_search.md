@@ -30,8 +30,9 @@ server over a SQLite FTS5 index, with semantic search, which runs in the browser
 ### Rounds (chunks)
 
 - **One round is one user message and the reply that follows.** Its id is the user message's id.
-- Rounds are derived by Ruby from the conversation file whenever a conversation is created, appended to, popped or
-  deleted, and at startup. A round without a finished reply is not indexed yet.
+- Rounds are derived by Ruby from the conversation file. Appending or removing a model reply normally updates just
+  the round at the tail, skipping non-message records to find its user message. A round without a finished reply is
+  not indexed yet. Startup, recovery, edits made outside the server and message ID collisions use a full sync.
 - Rounds longer than 6,000 characters are split into parts so each part fits the embedding model's 8,192-token context.
 - **Messages copied by a fork (`inherited`) are not indexed.** Their ids equal the originals, which are found in the
   source conversation.

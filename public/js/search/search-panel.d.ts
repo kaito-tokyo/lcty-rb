@@ -52,5 +52,5 @@ export function createSearchPanel(o: {
 // with the best score of its messages: keyword search and snippets are by round.
 // run(): keyword and semantic hits are merged with RRF (each adds 1/(RRF_K + rank), RRF_K = 60, per round), the
 // highest-scoring round per conversation is kept (at most 30 conversations), and the missing snippets are fetched.
-// A sequence number drops the result of a search when a newer one has started or the query was cleared. When semantic
-// search fails (no embedding server, the pair cannot be fetched), the keyword results are shown with a note.
+// A sequence number drops results and errors as soon as the input changes, including during the typing delay, or
+// when another search starts. When semantic search fails, the keyword results are shown with a note.

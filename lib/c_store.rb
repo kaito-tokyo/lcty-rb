@@ -32,11 +32,16 @@ module Chatty
     # Record what was measured of the reply whose element is id, in conversation cid: stats has the keys of STATS
     # (absent or nil when not measured). Replaces what was recorded for id.
     def put_message_stats(id, cid, stats)
-      values = STATS.map { |k| stats[k].nil? ? nil : JSON.generate(stats[k]) }
+      @mutex.synchronize { write_stats(id, cid, stats) }
+    end
+
+    # Replace the stats derived from a legacy file, including any rows written by an interrupted conversion.
+    def replace_stats_of(cid, rows)
       @mutex.synchronize do
-        @db.execute('INSERT INTO message_stats (id, cid, timings, usage, client) VALUES (?, ?, ?, ?, ?) ' \
-                    'ON CONFLICT(id) DO UPDATE SET cid = excluded.cid, timings = excluded.timings, ' \
-                    'usage = excluded.usage, client = excluded.client', [id, cid] + values)
+        @db.transaction do
+          @db.execute('DELETE FROM message_stats WHERE cid = ?', [cid])
+          rows.each { |id, stats| write_stats(id, cid, stats) }
+        end
       end
     end
 
@@ -73,6 +78,13 @@ module Chatty
     end
 
     private
+
+    def write_stats(id, cid, stats)
+      values = STATS.map { |k| stats[k].nil? ? nil : JSON.generate(stats[k]) }
+      @db.execute('INSERT INTO message_stats (id, cid, timings, usage, client) VALUES (?, ?, ?, ?, ?) ' \
+                  'ON CONFLICT(id) DO UPDATE SET cid = excluded.cid, timings = excluded.timings, ' \
+                  'usage = excluded.usage, client = excluded.client', [id, cid] + values)
+    end
 
     def migrate
       version = @db.get_first_value('PRAGMA user_version').to_i
